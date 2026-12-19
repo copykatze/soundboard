@@ -50,7 +50,8 @@ header{display:flex;justify-content:space-between;align-items:flex-start;gap:12p
   <div id="bannerText">Feather per USB anschließen und verbinden. Ohne Board kannst du trotzdem Sounds erstellen und als WAV herunterladen.</div>
   <div id="bar" hidden><i></i></div>
   <div class="row">
-    <button id="btnConnect" class="pri">Verbinden</button>
+    <button id="btnFolder" class="pri" hidden>Feather-Laufwerk wählen</button>
+    <button id="btnConnect">Per USB-Kabel verbinden</button>
     <button id="btnMode" hidden></button>
   </div>
 </section>
@@ -156,6 +157,8 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 const slots = Array.from({length:16}, () => ({label:'', size:0, draft:null}));
 let sel = 0, link = null, mode = null, free = 0, busy = false, labelsDirty = false;
+let dir = null; // Ordner "sounds" auf dem Feather-Laufwerk (Dateimodus)
+const online = () => !!(link || dir);
 let actx = null;
 const ac = () => actx || (actx = new AudioContext());
 
@@ -312,11 +315,24 @@ function errText(e){
   return ({voll:'Nicht genug Speicher auf dem Board', readonly:'Board ist nicht im Upload-Modus', timeout:'Übertragung abgebrochen', fehlt:'Datei fehlt', name:'Ungültiger Dateiname'})[e] || ('Fehler: ' + e);
 }
 
+async function openFolder(){
+  let root = await showDirectoryPicker({id:'feather', mode:'readwrite'});
+  if(root.name !== 'sounds') root = await root.getDirectoryHandle('sounds', {create:true});
+  if(link){ await link.close(); link = null; mode = null; }
+  dir = root; free = Infinity; log('Ordner verbunden');
+  await refresh();
+  if(labelsDirty) await saveLabels();
+}
+
 async function refresh(){
-  const head = (await rpc('LIST')).split(' ');
-  free = +head[1]; mode = head[2];
   const sizes = {};
-  for(;;){ const l = await link.readLine(4000); if(l === 'END') break; const [n, s] = l.split(' '); sizes[n] = +s; }
+  if(dir){
+    for await (const [n, h] of dir.entries()) if(h.kind === 'file') sizes[n] = (await h.getFile()).size;
+  } else {
+    const head = (await rpc('LIST')).split(' ');
+    free = +head[1]; mode = head[2];
+    for(;;){ const l = await link.readLine(4000); if(l === 'END') break; const [n, s] = l.split(' '); sizes[n] = +s; }
+  }
   slots.forEach((s, i) => s.size = sizes[i + '.wav'] || 0);
   if(sizes['labels.json'] && !labelsDirty){
     try{ const j = JSON.parse(dec.decode(await getFile('labels.json')));
@@ -326,11 +342,16 @@ async function refresh(){
 }
 
 async function getFile(name, onp){
+  if(dir) return new Uint8Array(await (await (await dir.getFileHandle(name)).getFile()).arrayBuffer());
   const r = await rpc('GET ' + name);
   return link.readBytes(+r.split(' ')[1], 4000, onp);
 }
 
 async function putFile(name, bytes, onp){
+  if(dir){
+    const w = await (await dir.getFileHandle(name, {create:true})).createWritable();
+    await w.write(bytes); await w.close(); onp && onp(1); return;
+  }
   const r = await rpc('PUT ' + name + ' ' + bytes.length, 6000);
   if(r !== 'READY') throw new Error('Unerwartete Antwort: ' + r);
   const step = 4096;
@@ -353,7 +374,13 @@ async function switchMode(target){
   return false;
 }
 
+async function deleteFile(name){
+  if(dir) return dir.removeEntry(name).catch(() => {});
+  await rpc('DEL ' + name);
+}
+
 async function ensureUpload(){
+  if(dir) return;
   if(!link) throw new Error('Kein Board verbunden');
   if(mode === 'upload') return;
   if(!await switchMode('upload') || mode !== 'upload') throw new Error('Upload-Modus nicht erreicht');
@@ -451,16 +478,19 @@ function updateGrid(){
       <b>${i+1}</b><span>${name}</span><small>${full ? durOf(s.size).toFixed(1)+' s' : ''}</small>${s.draft?'<i class="dot" title="Ungespeicherter Entwurf"></i>':''}</button>`;
   }).join('');
   const used = slots.reduce((a, s) => a + s.size, 0);
-  $('free').textContent = link ? `Belegt: ${fmtKB(used)} · Frei auf dem Board: ${fmtKB(free)}` : '';
+  $('free').textContent = dir ? `Sounds belegen ${fmtKB(used)} (insgesamt passen etwa 1,5 MB auf den Feather)`
+    : link ? `Belegt: ${fmtKB(used)} · Frei auf dem Board: ${fmtKB(free)}` : '';
 }
 function esc(t){ return t.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]); }
 
 function updateUI(){
   const p = $('pill');
-  p.className = link ? (mode === 'upload' ? 'up' : 'on') : '';
-  p.textContent = link ? (mode === 'upload' ? 'Upload-Modus' : 'verbunden · Spielmodus') : 'nicht verbunden';
-  $('btnConnect').hidden = !!link;
+  p.className = dir ? 'on' : link ? (mode === 'upload' ? 'up' : 'on') : '';
+  p.textContent = dir ? 'Laufwerk verbunden' : link ? (mode === 'upload' ? 'Upload-Modus' : 'verbunden · Spielmodus') : 'nicht verbunden';
+  $('btnConnect').hidden = online();
+  $('btnFolder').hidden = !!dir || !('showDirectoryPicker' in window);
   const bm = $('btnMode'); bm.hidden = !link;
+  if(dir){ setBanner('Laufwerk verbunden. Gespeicherte Sounds sind sofort auf dem Board, der Feather startet danach kurz neu.'); updateGrid(); showEditor(); return; }
   bm.textContent = mode === 'upload' ? 'Fertig – zurück zum Spielmodus' : 'Upload-Modus starten';
   bm.className = mode === 'upload' ? 'pri' : '';
   if(link) setBanner(mode === 'upload'
@@ -473,11 +503,10 @@ function showEditor(){
   const s = slots[sel], dr = s.draft;
   $('edTitle').textContent = 'Taste ' + (sel+1) + (s.label ? ' · ' + s.label : '');
   if(document.activeElement !== $('label')) $('label').value = s.label;
-  $('boardRow').hidden = !(link && s.size);
+  $('boardRow').hidden = !(online() && s.size);
   $('boardInfo').textContent = s.size ? `Auf dem Board: ${durOf(s.size).toFixed(2)} s, ${fmtKB(s.size)}` : '';
   $('draftBox').hidden = !dr;
-  $('btnSave').disabled = !link || busy;
-  ['btnBoardPlay','btnBoardEdit','btnDel','btnMode'].forEach(id => $(id).disabled = busy);
+  $('btnSave').disabled = !online();
   if(!dr) return;
   const D = dr.buf.duration;
   $('start').value = Math.round(dr.start/D*1000); $('end').value = Math.round(dr.end/D*1000);
@@ -486,7 +515,7 @@ function showEditor(){
   $('norm').checked = dr.norm; $('fade').checked = dr.fade;
   if(dr.wav){
     const sz = dr.wav.length, room = free + s.size;
-    $('info').textContent = `Ergebnis: ${(dr.end-dr.start).toFixed(2)} s · ${fmtKB(sz)}` + (link && sz > room - 4096 ? ' · zu groß für den freien Speicher!' : '');
+    $('info').textContent = `Ergebnis: ${(dr.end-dr.start).toFixed(2)} s · ${fmtKB(sz)}` + (online() && sz > room - 4096 ? ' · zu groß für den freien Speicher!' : '');
   }
   draw();
 }
@@ -511,22 +540,27 @@ function draw(){
 let rt = null;
 function changed(){ const dr = slots[sel].draft; if(!dr) return; clearTimeout(rt); showEditor(); rt = setTimeout(async () => { await render(dr); showEditor(); }, 120); }
 
-async function run(label, fn){
-  if(busy) return; busy = true; showEditor();
-  try{ await fn(); }catch(e){ log(label + ': ' + e.message); setBanner(label + ' fehlgeschlagen: ' + e.message); }
-  finally{ busy = false; progress(null); updateUI(); }
+let queue = Promise.resolve();
+function run(label, fn){
+  queue = queue.then(async () => {
+    busy = true; showEditor();
+    try{ await fn(); }catch(e){ log(label + ': ' + e.message); setBanner(label + ' fehlgeschlagen: ' + e.message); }
+    finally{ busy = false; progress(null); updateUI(); }
+  });
+  return queue;
 }
 
 // ---------------- Events ----------------
 $('grid').addEventListener('click', e => { const k = e.target.closest('.key'); if(!k) return; sel = +k.dataset.i; updateGrid(); showEditor(); });
 $('btnConnect').onclick = () => run('Verbinden', () => connect(true));
+$('btnFolder').onclick = () => run('Laufwerk öffnen', async () => { try{ await openFolder(); }catch(e){ if(e.name !== 'AbortError') throw e; } });
 $('btnMode').onclick = () => run('Moduswechsel', () => switchMode(mode === 'upload' ? 'normal' : 'upload'));
 $('rec').onclick = toggleRec;
 $('btnFile').onclick = () => $('file').click();
 $('file').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if(!f) return;
   try{ await loadSource(await f.arrayBuffer()); }catch(err){ alert('Datei konnte nicht gelesen werden: ' + err.message); } };
 $('label').oninput = e => { slots[sel].label = e.target.value.trim(); labelsDirty = true; updateGrid(); $('edTitle').textContent = 'Taste ' + (sel+1) + (slots[sel].label ? ' · ' + slots[sel].label : ''); };
-$('label').onchange = () => { if(link && mode === 'upload') run('Name speichern', saveLabels); };
+$('label').onchange = () => { if(dir || (link && mode === 'upload')) run('Name speichern', saveLabels); };
 $('start').oninput = e => { const dr = slots[sel].draft; dr.start = Math.min(+e.target.value/1000*dr.buf.duration, dr.end - 0.02); changed(); };
 $('end').oninput = e => { const dr = slots[sel].draft; dr.end = Math.max(+e.target.value/1000*dr.buf.duration, dr.start + 0.02); changed(); };
 $('gain').oninput = e => { slots[sel].draft.gain = +e.target.value; changed(); };
@@ -556,7 +590,7 @@ $('btnBoardPlay').onclick = () => run('Anhören', async () => {
 $('btnBoardEdit').onclick = () => run('Laden', async () => { const b = await getFile(sel + '.wav', progress); await loadSource(b.buffer.slice(0)); });
 $('btnDel').onclick = () => run('Löschen', async () => {
   if(!confirm(`Sound auf Taste ${sel+1} vom Board löschen?`)) return;
-  await ensureUpload(); await rpc('DEL ' + sel + '.wav'); await refresh();
+  await ensureUpload(); await deleteFile(sel + '.wav'); await refresh();
 });
 addEventListener('resize', () => draw());
 if(navigator.usb) navigator.usb.addEventListener('disconnect', e => { if(link && link.dev === e.device) link.ended(); });
