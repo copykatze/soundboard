@@ -30,7 +30,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
 <main>
 
 <style>
-header{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:12px}
+header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:8px 12px;margin-bottom:12px}
 #pill{font-size:13px;padding:4px 10px;border-radius:99px;background:#222735;white-space:nowrap}
 #pill.on{background:#123a24;color:var(--ok)}
 #pill.up{background:#3a2a00;color:var(--acc)}
@@ -41,7 +41,7 @@ header{display:flex;justify-content:space-between;align-items:flex-start;gap:12p
 #banner.warn{background:#3a1416;border-color:var(--bad)}
 #banner.warn #bannerText{font-weight:600}
 #titleRow{display:flex;align-items:center;gap:2px}
-#title{overflow-wrap:anywhere}
+#title{overflow-wrap:break-word;hyphens:none}
 #title{cursor:text;border-radius:6px;outline:none}
 #title:focus{box-shadow:0 0 0 2px var(--acc)}
 #btnTitle{min-height:44px;min-width:44px;padding:0;border:0;background:none;color:var(--mute);display:grid;place-items:center}
@@ -119,11 +119,22 @@ canvas{width:100%;height:110px;display:block;background:#0b0d12;border-radius:10
 .chk{display:flex;gap:8px;align-items:center;min-height:44px}
 .chk input{width:20px;height:20px;accent-color:var(--acc)}
 hr{border:0;border-top:1px solid var(--line);margin:14px 0}
+#swatches{display:grid;grid-template-columns:repeat(8,30px);gap:6px}
+.sw{min-height:30px;height:30px;padding:0;border-radius:8px;border:2px solid transparent}
+.sw.on{border-color:#fff}
+#color{width:52px;height:44px;padding:2px;border-radius:10px;border:1px solid var(--line);background:#0f1218}
 </style>
 <section id="editor">
   <h2 id="edTitle">Taste 1</h2>
   <label class="f" for="label">Name (optional)</label>
   <input type="text" id="label" maxlength="24" placeholder="z. B. Kick, Hallo, Hupe">
+  <label class="f" for="color">Farbe</label>
+  <div class="row">
+    <div id="swatches"></div>
+    <input type="color" id="color" aria-label="Eigene Farbe">
+    <button id="btnColorReset">Standard</button>
+    <button id="btnColorSave" class="pri" hidden>Farbe speichern</button>
+  </div>
 
   <div id="boardRow" class="row" style="margin-top:10px">
     <span class="mute" id="boardInfo"></span>
@@ -176,7 +187,7 @@ summary{min-height:44px;display:flex;align-items:center;cursor:pointer}
   </select>
   <p>Format auf dem Board: WAV, mono, 16 Bit, 22050 Hz. Reset-Knopf am Feather beendet den Upload-Modus jederzeit.</p>
   <div id="log"></div>
-  <p>App-Version 4.1</p>
+  <p>App-Version 4.2</p>
 </details>
 
 </main>
@@ -195,7 +206,8 @@ const $ = id => document.getElementById(id);
 const enc = new TextEncoder(), dec = new TextDecoder();
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-const slots = Array.from({length:16}, () => ({label:'', size:0, draft:null}));
+const slots = Array.from({length:16}, () => ({label:'', size:0, draft:null, color:null}));
+let colorDirty = false;
 let sel = 0, link = null, mode = null, free = 0, busy = false, labelsDirty = false;
 let dir = null; // Ordner "sounds" auf dem Feather-Laufwerk (Dateimodus)
 let rot = 180, settings = {volume:0.8};
@@ -203,6 +215,13 @@ try{ const r = localStorage.getItem('rot'); if(r !== null) rot = +r; }catch(e){}
 // Taste, die bei gedrehter Ansicht an Zeile r, Spalte c angezeigt wird
 const keyAt = (r, c) => rot === 0 ? r*4+c : rot === 90 ? (3-c)*4+r : rot === 180 ? (3-r)*4+(3-c) : c*4+(3-r);
 const USB_SIDE = {0:'bottom', 90:'left', 180:'top', 270:'right'};
+// Nummer, die der Nutzer sieht: mit USB oben zählt es oben links ab 1
+const num = i => 16 - i;
+// Farben: eigene Farbe pro Taste oder Standard
+const hex2rgb = h => [1,3,5].map(k => parseInt(h.slice(k, k+2), 16));
+const rgb2hex = c => '#' + c.map(v => v.toString(16).padStart(2,'0')).join('');
+const colorOf = i => slots[i].color ? hex2rgb(slots[i].color) : COLORS[i];
+const inkOn = c => (c[0]*0.299 + c[1]*0.587 + c[2]*0.114) > 150 ? '#111' : '#fff';
 const online = () => !!(link || dir);
 let actx = null;
 const ac = () => actx || (actx = new AudioContext());
@@ -401,7 +420,7 @@ async function refresh(){
   showVolume();
   if(sizes['labels.json'] && !labelsDirty){
     try{ const j = JSON.parse(dec.decode(await getFile('labels.json')));
-      slots.forEach((s, i) => s.label = j[i] || ''); if(j.title) setTitle(j.title, false); }catch(e){ log('labels.json: ' + e.message); }
+      slots.forEach((s, i) => { s.label = j[i] || ''; s.color = (j.colors || {})[i] || null; }); if(j.title) setTitle(j.title, false); }catch(e){ log('labels.json: ' + e.message); }
   }
   updateUI();
 }
@@ -452,7 +471,7 @@ async function ensureUpload(){
 }
 
 async function saveLabels(){
-  const j = {title}; slots.forEach((s, i) => { if(s.label) j[i] = s.label; });
+  const j = {title, colors:{}}; slots.forEach((s, i) => { if(s.label) j[i] = s.label; if(s.color) j.colors[i] = s.color; });
   await putFile('labels.json', enc.encode(JSON.stringify(j)));
   labelsDirty = false;
 }
@@ -596,11 +615,11 @@ function updateGrid(){
   $('usb').className = USB_SIDE[rot];
   const order = []; for(let r = 0; r < 4; r++) for(let c = 0; c < 4; c++) order.push(keyAt(r, c));
   $('grid').innerHTML = order.map(i => { const s = slots[i];
-    const full = s.size > 0, c = COLORS[i];
+    const full = s.size > 0, c = colorOf(i);
     const style = full ? `background:${rgb(c)};box-shadow:0 0 18px rgba(${c},.45)` : `border-color:rgba(${c},.35)`;
     const name = s.label ? esc(s.label) : (full ? '' : 'leer');
-    return `<button class="key${full?' full':''}${i===sel?' sel':''}" data-i="${i}" style="${style}" aria-label="Taste ${i+1}">
-      <b>${i+1}</b><span>${name}</span><small>${full ? durOf(s.size).toFixed(1)+' s' : ''}</small>${s.draft?'<i class="dot" title="Ungespeicherter Entwurf"></i>':''}</button>`;
+    return `<button class="key${full?' full':''}${i===sel?' sel':''}" data-i="${i}" style="${style}" aria-label="Taste ${num(i)}">
+      <b>${num(i)}</b><span>${name}</span><small>${full ? durOf(s.size).toFixed(1)+' s' : ''}</small>${s.draft?'<i class="dot" title="Ungespeicherter Entwurf"></i>':''}</button>`;
   }).join('');
   const used = slots.reduce((a, s) => a + s.size, 0);
   $('free').textContent = dir ? `Sounds belegen ${fmtKB(used)} (insgesamt passen etwa 1,5 MB auf den Feather)`
@@ -627,7 +646,13 @@ function updateUI(){
 
 function showEditor(){
   const s = slots[sel], dr = s.draft;
-  $('edTitle').textContent = 'Taste ' + (sel+1) + (s.label ? ' · ' + s.label : '');
+  $('edTitle').textContent = 'Taste ' + num(sel) + (s.label ? ' · ' + s.label : '');
+  const c = colorOf(sel), sv = $('btnSave');
+  sv.textContent = 'An ' + num(sel) + ' senden';
+  sv.style.background = rgb(c); sv.style.borderColor = rgb(c); sv.style.color = inkOn(c);
+  $('color').value = rgb2hex(c);
+  $('btnColorSave').hidden = !(colorDirty && online());
+  $('swatches').innerHTML = COLORS.map(k => `<button class="sw${rgb2hex(k) === rgb2hex(c) ? ' on' : ''}" data-c="${rgb2hex(k)}" style="background:${rgb(k)}" aria-label="Farbe ${rgb2hex(k)}"></button>`).join('');
   if(document.activeElement !== $('label')) $('label').value = s.label;
   $('boardRow').hidden = !(online() && s.size);
   $('boardInfo').textContent = s.size ? `Auf dem Board: ${durOf(s.size).toFixed(2)} s, ${fmtKB(s.size)}` : '';
@@ -652,7 +677,7 @@ function draw(){
   cv.width = w*dpr; cv.height = h*dpr;
   const g = cv.getContext('2d'); g.scale(dpr, dpr); g.clearRect(0,0,w,h);
   const ch = dr.buf.getChannelData(0), D = dr.buf.duration, per = Math.max(1, Math.floor(ch.length/w));
-  const x0 = dr.start/D*w, x1 = dr.end/D*w, c = COLORS[sel];
+  const x0 = dr.start/D*w, x1 = dr.end/D*w, c = colorOf(sel);
   for(let x = 0; x < w; x++){
     let mn = 0, mx = 0; const o = x*per;
     for(let k = 0; k < per && o+k < ch.length; k += 4){ const v = ch[o+k]; if(v < mn) mn = v; if(v > mx) mx = v; }
@@ -685,6 +710,16 @@ $('grid').addEventListener('click', e => { const k = e.target.closest('.key'); i
 $('btnConnect').onclick = () => run('Verbinden', () => connect(true));
 $('btnRot').onclick = () => { rot = (rot + 90) % 360; try{ localStorage.setItem('rot', rot); }catch(e){} updateGrid(); };
 $('btnVol').onclick = openVol;
+function pickColor(hex){
+  const s = slots[sel]; s.color = rgb2hex(COLORS[sel]) === hex ? null : hex;
+  colorDirty = true; labelsDirty = true; updateGrid(); showEditor();
+  if(link) rpc('COLOR ' + sel + ' ' + rgb2hex(colorOf(sel)).slice(1)).catch(e => log('Farbe: ' + e.message));
+}
+$('swatches').onclick = e => { const b = e.target.closest('.sw'); if(b) pickColor(b.dataset.c); };
+$('color').onchange = e => pickColor(e.target.value);
+$('btnColorReset').onclick = () => pickColor(rgb2hex(COLORS[sel]));
+$('btnColorSave').onclick = () => run('Farbe speichern', async () => { await ensureUpload(); await saveLabels(); colorDirty = false;
+  setBanner('Farben gespeichert.'); });
 $('volume').oninput = e => { $('volT').textContent = e.target.value + ' %'; if(link && !busy) pushVol(+e.target.value/100); };
 $('btnVolOk').onclick = () => run('Lautstärke', applyVol);
 $('btnVolCancel').onclick = () => closeVol(true);
@@ -703,7 +738,7 @@ $('rec').onclick = toggleRec;
 $('btnFile').onclick = () => $('file').click();
 $('file').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if(!f) return;
   try{ await loadSource(await f.arrayBuffer()); }catch(err){ alert('Datei konnte nicht gelesen werden: ' + err.message); } };
-$('label').oninput = e => { slots[sel].label = e.target.value.trim(); labelsDirty = true; updateGrid(); $('edTitle').textContent = 'Taste ' + (sel+1) + (slots[sel].label ? ' · ' + slots[sel].label : ''); };
+$('label').oninput = e => { slots[sel].label = e.target.value.trim(); labelsDirty = true; updateGrid(); $('edTitle').textContent = 'Taste ' + num(sel) + (slots[sel].label ? ' · ' + slots[sel].label : ''); };
 $('label').onchange = () => { if(dir || (link && mode === 'upload')) run('Name speichern', saveLabels); };
 $('start').oninput = e => { const dr = slots[sel].draft; dr.start = Math.min(+e.target.value/1000*dr.buf.duration, dr.end - 0.02); changed(); };
 $('end').oninput = e => { const dr = slots[sel].draft; dr.end = Math.max(+e.target.value/1000*dr.buf.duration, dr.start + 0.02); changed(); };
@@ -720,11 +755,12 @@ $('btnSave').onclick = () => run('Speichern', async () => {
   if(rt){ clearTimeout(rt); await render(dr); }
   await ensureUpload();
   if(dr.wav.length > free + slots[i].size - 4096) throw new Error('Nicht genug Speicher auf dem Board');
-  setBanner(`Speichere Taste ${i+1} …`);
+  setBanner(`Sende an Taste ${num(i)} …`);
   await putFile(i + '.wav', dr.wav, progress);
   if(labelsDirty) await saveLabels();
   slots[i].draft = null; await refresh();
-  setBanner(`Taste ${i+1} gespeichert. Weitere Sounds speichern oder „Fertig“ tippen.`);
+  colorDirty = false;
+  setBanner(`Taste ${num(i)} gespeichert. Weitere Sounds speichern oder „Fertig“ tippen.`);
 });
 $('btnBoardPlay').onclick = () => run('Anhören', async () => {
   const b = await getFile(sel + '.wav', progress);
@@ -733,7 +769,7 @@ $('btnBoardPlay').onclick = () => run('Anhören', async () => {
 });
 $('btnBoardEdit').onclick = () => run('Laden', async () => { const b = await getFile(sel + '.wav', progress); await loadSource(b.buffer.slice(0)); });
 $('btnDel').onclick = () => run('Löschen', async () => {
-  if(!confirm(`Sound auf Taste ${sel+1} vom Board löschen?`)) return;
+  if(!confirm(`Sound auf Taste ${num(sel)} vom Board löschen?`)) return;
   await ensureUpload(); await deleteFile(sel + '.wav'); await refresh();
 });
 addEventListener('resize', () => draw());
