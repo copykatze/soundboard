@@ -92,6 +92,14 @@ header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:fle
 .opt input{width:20px;height:20px;margin-top:2px;accent-color:var(--acc);flex:none}
 .opt span{display:block;font-size:14px;color:var(--mute)}
 #bankTabs{display:flex;gap:6px;margin-bottom:8px}
+#batch{margin-top:10px;background:var(--panel);border:1px solid var(--acc);border-radius:12px;padding:12px}
+#batch .row{margin-top:10px}
+.bopts{display:flex;flex-wrap:wrap;gap:4px 16px;align-items:center;margin-top:6px;font-size:15px}
+.bopts select{min-height:44px;border-radius:10px;background:#0f1218;border:1px solid var(--line);padding:0 8px;margin-left:6px}
+#bList{margin:8px 0 0;padding-left:22px;font-size:14px}
+#bList li{padding:5px 0;border-bottom:1px solid var(--line)}
+#bList .sw2{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-1px;margin-right:4px}
+#bList .bad2{color:var(--bad)}
 #bankTabs button{flex:1}
 #bankTabs button.on{background:var(--acc);color:#1a1200;border-color:var(--acc)}
 #volPanel .row{margin-top:10px}
@@ -106,6 +114,22 @@ header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:fle
     <button id="btnRot" aria-label="Ansicht drehen">Drehen ↻</button>
     <button id="btnVol">Lautstärke ändern · <span id="volNow">80 %</span></button>
     <button id="btnSw">Schalter: <span id="swNow">Loop</span></button>
+    <button id="btnMulti">Mehrere Dateien hochladen</button>
+    <input type="file" id="files" multiple accept="audio/*,.wav,.mp3,.m4a,.ogg,.flac,.aac,.opus,.webm" hidden>
+  </div>
+  <div id="batch" hidden>
+    <b id="bTitle">Mehrere Dateien</b>
+    <div class="bopts">
+      <label>Ab Taste <select id="bStart"></select></label>
+      <label class="chk"><input type="checkbox" id="bEmpty"> Nur leere Tasten füllen</label>
+      <label class="chk"><input type="checkbox" id="bNames" checked> Dateinamen als Tastennamen</label>
+    </div>
+    <ol id="bList"></ol>
+    <div id="bInfo" class="mute"></div>
+    <div class="row">
+      <button id="btnBatchGo" class="pri">Alle ans Board senden</button>
+      <button id="btnBatchCancel">Abbrechen</button>
+    </div>
   </div>
   <div id="swPanel" hidden>
     <b>Funktion des Schalters</b>
@@ -209,7 +233,7 @@ summary{min-height:44px;display:flex;align-items:center;cursor:pointer}
   </select>
   <p>Format auf dem Board: WAV, mono, 16 Bit, 22050 Hz. Reset-Knopf am Feather beendet den Upload-Modus jederzeit.</p>
   <div id="log"></div>
-  <p>App-Version 4.3</p>
+  <p>App-Version 4.4</p>
 </details>
 
 </main>
@@ -583,7 +607,7 @@ function showSwitch(){
 function setBank(b){
   cur = b; slots = banks[b];
   document.querySelectorAll('#bankTabs button').forEach(x => x.classList.toggle('on', +x.dataset.b === b));
-  updateGrid(); showEditor();
+  updateGrid(); showEditor(); showBatch();
 }
 function openSw(){
   swOrig = settings.switch;
@@ -604,6 +628,74 @@ async function applySw(){
   else { await rpc('SWITCH ' + m); settings.switch = m; }
   closeSw(); showSwitch();
   setBanner('Schalter: ' + SWITCH[m][0] + ' ist eingestellt.');
+}
+
+// Mehrere Dateien auf einmal
+let batch = null;
+const labelFrom = n => n.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').replace(/^\s*\d+\s+(?=\S)/, '').replace(/\s+/g, ' ').trim().slice(0, 24);
+async function prepBatch(list){
+  const files = [...list].sort((a, b) => a.name.localeCompare(b.name, undefined, {numeric:true}));
+  $('batch').hidden = false; $('btnMulti').hidden = true;
+  $('bStart').innerHTML = Array.from({length:16}, (_, k) => `<option value="${k+1}">${k+1}</option>`).join('');
+  batch = [];
+  for(const [k, f] of files.entries()){
+    $('bInfo').textContent = `Bereite vor: ${k+1} von ${files.length} …`;
+    try{
+      const buf = await ac().decodeAudioData(await f.arrayBuffer());
+      const dr = {buf, start:0, end:buf.duration, gain:0, norm:true, fade:true};
+      autoTrim(dr); if(dr.end - dr.start > 15) dr.end = dr.start + 15;
+      await render(dr);
+      batch.push({name:f.name, label:labelFrom(f.name), dr});
+    }catch(e){ batch.push({name:f.name, err:'kann nicht gelesen werden'}); }
+  }
+  showBatch();
+  $('batch').scrollIntoView({behavior:'smooth', block:'start'});
+}
+function assignBatch(){
+  let n = +$('bStart').value || 1;
+  const onlyEmpty = $('bEmpty').checked;
+  for(const it of batch){
+    it.idx = null; if(it.err) continue;
+    while(n <= 16 && onlyEmpty && slots[16-n].size) n++;
+    if(n <= 16){ it.idx = 16 - n; n++; }
+  }
+}
+function showBatch(){
+  if(!batch) return;
+  assignBatch();
+  $('bTitle').textContent = `${batch.length} Dateien` + (settings.switch === 'bank' ? (cur ? ' für Bank B' : ' für Bank A') : '');
+  $('bList').innerHTML = batch.map(it => {
+    const n = esc(it.name);
+    if(it.err) return `<li class="bad2">${n}: ${it.err}</li>`;
+    if(it.idx == null) return `<li class="bad2">${n}: keine freie Taste mehr</li>`;
+    const c = colorOf(it.idx), over = slots[it.idx].size ? ' · ersetzt vorhandenen Sound' : '';
+    return `<li>${n} → <span class="sw2" style="background:${rgb(c)}"></span><b>Taste ${num(it.idx)}</b> · ${(it.dr.end - it.dr.start).toFixed(1)} s${over}</li>`;
+  }).join('');
+  const go = batch.filter(it => it.idx != null);
+  const add = go.reduce((a, it) => a + it.dr.wav.length - slots[it.idx].size, 0);
+  const used = banks.flat().reduce((a, s) => a + s.size, 0) + add;
+  const tooBig = dir ? used > 1.5*1048576 : add > free - 8192;
+  $('bInfo').textContent = `${go.length} Sounds, zusammen ${fmtKB(go.reduce((a, it) => a + it.dr.wav.length, 0))}.`
+    + (tooBig ? ' Achtung: Das wird wahrscheinlich zu viel für den Speicher des Feathers.' : '')
+    + (online() ? '' : ' Erst mit dem Board verbinden.');
+  $('btnBatchGo').disabled = !online() || !go.length;
+  $('btnBatchGo').textContent = go.length === 1 ? 'An Taste ' + num(go[0].idx) + ' senden' : `Alle ${go.length} ans Board senden`;
+}
+function closeBatch(){ batch = null; $('batch').hidden = true; $('btnMulti').hidden = false; }
+async function sendBatch(){
+  const go = batch.filter(it => it.idx != null);
+  await ensureUpload();
+  for(const [k, it] of go.entries()){
+    setBanner(`Sende ${k+1} von ${go.length}: ${it.name} an Taste ${num(it.idx)} …`);
+    progress(k / go.length);
+    await putFile(fname(it.idx), it.dr.wav);
+    if($('bNames').checked && it.label){ slots[it.idx].label = it.label; labelsDirty = true; }
+    slots[it.idx].draft = null;
+  }
+  progress(1);
+  if(labelsDirty) await saveLabels();
+  closeBatch(); await refresh();
+  setBanner(`${go.length} Sounds gespeichert.`);
 }
 
 // Seitenname
@@ -792,6 +884,11 @@ $('btnConnect').onclick = () => run('Verbinden', () => connect(true));
 $('btnRot').onclick = () => { rot = (rot + 90) % 360; try{ localStorage.setItem('rot', rot); }catch(e){} updateGrid(); };
 $('btnVol').onclick = openVol;
 $('btnSw').onclick = openSw;
+$('btnMulti').onclick = () => $('files').click();
+$('files').onchange = e => { const l = [...e.target.files]; if(l.length) prepBatch(l).catch(err => showErr(err.message)); e.target.value = ''; };
+$('bStart').onchange = showBatch; $('bEmpty').onchange = showBatch;
+$('btnBatchCancel').onclick = closeBatch;
+$('btnBatchGo').onclick = () => run('Mehrere senden', sendBatch);
 $('btnSwCancel').onclick = closeSw;
 $('btnSwOk').onclick = () => run('Schalter', applySw);
 $('bankTabs').onclick = e => { const b = e.target.closest('button'); if(b) setBank(+b.dataset.b); };
