@@ -1,0 +1,570 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Trellis Sounds</title>
+<meta name="theme-color" content="#0d0f14">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;600;800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0d0f14;--panel:#171a22;--line:#2a2f3c;--ink:#eef0f5;--mute:#9097a8;--acc:#ffb000;--bad:#ff5a5f;--ok:#3ddc84}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Schibsted Grotesk",system-ui,sans-serif}
+main{max-width:640px;margin:0 auto;padding:16px 14px 60px}
+h1{font-size:30px;line-height:1.05;margin:4px 0 2px;font-weight:800}
+p{margin:6px 0}
+button,select,input{font:inherit;color:inherit}
+button{min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:#222735;cursor:pointer;font-weight:600}
+button.pri{background:var(--acc);color:#1a1200;border-color:var(--acc)}
+button.bad{color:var(--bad)}
+button:disabled{opacity:.4;cursor:default}
+button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.mute{color:var(--mute);font-size:14px}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+
+<style>
+header{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:12px}
+#pill{font-size:13px;padding:4px 10px;border-radius:99px;background:#222735;white-space:nowrap}
+#pill.on{background:#123a24;color:var(--ok)}
+#pill.up{background:#3a2a00;color:var(--acc)}
+#banner{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:12px}
+#banner .row{margin-top:8px}
+#bar{height:6px;background:#222735;border-radius:3px;overflow:hidden;margin-top:8px}
+#bar i{display:block;height:100%;background:var(--acc);width:0}
+</style>
+<header>
+  <div>
+    <h1>Trellis Sounds</h1>
+    <div class="mute">16 Sounds für dein NeoTrellis-Soundboard</div>
+  </div>
+  <span id="pill">nicht verbunden</span>
+</header>
+<section id="banner">
+  <div id="bannerText">Feather per USB anschließen und verbinden. Ohne Board kannst du trotzdem Sounds erstellen und als WAV herunterladen.</div>
+  <div id="bar" hidden><i></i></div>
+  <div class="row">
+    <button id="btnConnect" class="pri">Verbinden</button>
+    <button id="btnMode" hidden></button>
+  </div>
+</section>
+
+<style>
+#grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;padding:10px;background:#05060a;border-radius:16px;border:1px solid var(--line)}
+.key{aspect-ratio:1;border-radius:12px;border:2px solid #262b38;background:#12151d;padding:6px;text-align:left;display:flex;flex-direction:column;justify-content:space-between;min-height:0;font-weight:600;position:relative;overflow:hidden}
+.key b{font-size:12px;opacity:.7}
+.key span{font-size:13px;line-height:1.15;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.key small{font-size:11px;opacity:.75}
+.key.full{border-color:transparent;color:#0b0b0b}
+.key.sel{outline:3px solid #fff;outline-offset:2px}
+.key .dot{position:absolute;top:6px;right:6px;width:9px;height:9px;border-radius:50%;background:var(--acc);box-shadow:0 0 0 2px #05060a}
+#free{margin-top:6px}
+</style>
+<section>
+  <div id="grid"></div>
+  <div id="free" class="mute"></div>
+</section>
+
+<style>
+#editor{margin-top:16px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px}
+#editor h2{font-size:20px;margin:0 0 10px}
+label.f{display:block;font-size:14px;color:var(--mute);margin:10px 0 4px}
+input[type=text]{width:100%;min-height:44px;padding:0 12px;border-radius:10px;border:1px solid var(--line);background:#0f1218;font-size:16px}
+input[type=range]{width:100%;accent-color:var(--acc)}
+canvas{width:100%;height:110px;display:block;background:#0b0d12;border-radius:10px;margin-top:10px;touch-action:none}
+.split{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:10px}
+#info{font-size:14px;margin-top:6px}
+#rec.live{background:var(--bad);border-color:var(--bad);color:#fff}
+.chk{display:flex;gap:8px;align-items:center;min-height:44px}
+.chk input{width:20px;height:20px;accent-color:var(--acc)}
+hr{border:0;border-top:1px solid var(--line);margin:14px 0}
+</style>
+<section id="editor">
+  <h2 id="edTitle">Taste 1</h2>
+  <label class="f" for="label">Name (optional)</label>
+  <input type="text" id="label" maxlength="24" placeholder="z. B. Kick, Hallo, Hupe">
+
+  <div id="boardRow" class="row" style="margin-top:10px">
+    <span class="mute" id="boardInfo"></span>
+    <button id="btnBoardPlay">Board-Sound anhören</button>
+    <button id="btnBoardEdit">Bearbeiten</button>
+    <button id="btnDel" class="bad">Löschen</button>
+  </div>
+  <hr>
+  <div class="row">
+    <button id="rec">Aufnehmen</button>
+    <button id="btnFile">Datei wählen</button>
+    <input type="file" id="file" accept="audio/*,.wav,.mp3,.m4a,.ogg,.flac,.aac,.opus,.webm" hidden>
+    <span class="mute" id="recTime"></span>
+  </div>
+
+  <div id="draftBox" hidden>
+    <canvas id="wave"></canvas>
+    <div class="split">
+      <div><label class="f" for="start">Anfang <span id="startT"></span></label><input type="range" id="start" min="0" max="1000" value="0"></div>
+      <div><label class="f" for="end">Ende <span id="endT"></span></label><input type="range" id="end" min="0" max="1000" value="1000"></div>
+    </div>
+    <label class="f" for="gain">Lautstärke <span id="gainT"></span></label>
+    <input type="range" id="gain" min="-12" max="12" step="1" value="0">
+    <div class="row">
+      <label class="chk"><input type="checkbox" id="norm" checked> Normalisieren</label>
+      <label class="chk"><input type="checkbox" id="fade" checked> Ausblenden</label>
+      <button id="btnTrim">Stille abschneiden</button>
+    </div>
+    <div id="info" class="mute"></div>
+    <div class="row" style="margin-top:10px">
+      <button id="btnPreview">Vorschau</button>
+      <button id="btnSave" class="pri">Auf Board speichern</button>
+      <button id="btnDownload">WAV herunterladen</button>
+    </div>
+  </div>
+</section>
+
+<style>
+details{margin-top:16px;color:var(--mute);font-size:14px}
+summary{min-height:44px;display:flex;align-items:center;cursor:pointer}
+#log{white-space:pre-wrap;font:12px/1.4 ui-monospace,monospace;background:#0b0d12;border-radius:8px;padding:8px;max-height:220px;overflow:auto}
+</style>
+<details>
+  <summary>Verbindung &amp; Protokoll</summary>
+  <label class="f" for="transport">Verbindungsart</label>
+  <select id="transport" style="min-height:44px;width:100%;border-radius:10px;background:#0f1218;border:1px solid var(--line);padding:0 10px">
+    <option value="auto">Automatisch</option>
+    <option value="usb">WebUSB (Android)</option>
+    <option value="serial">Web Serial (Mac/PC)</option>
+  </select>
+  <p>Format auf dem Board: WAV, mono, 16 Bit, 22050 Hz. Reset-Knopf am Feather beendet den Upload-Modus jederzeit.</p>
+  <div id="log"></div>
+</details>
+
+</main>
+
+<script>
+{
+const SR = 22050, VID = 0x239A;
+const COLORS = [[255,0,0],[255,80,0],[255,200,0],[0,255,0],[0,255,120],[0,200,255],[0,0,255],[120,0,255],
+  [255,0,200],[255,0,80],[255,120,120],[120,255,120],[120,120,255],[255,255,120],[120,255,255],[255,120,255]];
+const $ = id => document.getElementById(id);
+const enc = new TextEncoder(), dec = new TextDecoder();
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+const slots = Array.from({length:16}, () => ({label:'', size:0, draft:null}));
+let sel = 0, link = null, mode = null, free = 0, busy = false, labelsDirty = false;
+let actx = null;
+const ac = () => actx || (actx = new AudioContext());
+
+function log(m){ const el=$('log'); el.textContent += m + '\n'; el.scrollTop = el.scrollHeight; }
+function setBanner(t){ $('bannerText').textContent = t; }
+function progress(p){ const b=$('bar'); if(p==null){b.hidden=true;return;} b.hidden=false; b.firstElementChild.style.width=(p*100).toFixed(1)+'%'; }
+const fmtKB = n => n >= 1048576 ? (n/1048576).toFixed(2)+' MB' : Math.round(n/1024)+' KB';
+const durOf = bytes => Math.max(0,(bytes-44)/2/SR);
+
+// ---------------- Verbindung ----------------
+class Link {
+  constructor(){ this.buf = new Uint8Array(0); this.waiters = []; this.closed = false; this.intentional = false; }
+  push(c){ const n = new Uint8Array(this.buf.length + c.length); n.set(this.buf); n.set(c, this.buf.length); this.buf = n; this.wake(); }
+  wake(){ const w = this.waiters; this.waiters = []; w.forEach(f => f()); }
+  wait(ms){ return new Promise(res => { const t = setTimeout(res, ms); this.waiters.push(() => { clearTimeout(t); res(); }); }); }
+  clear(){ this.buf = new Uint8Array(0); }
+  async readLine(timeout){
+    const end = Date.now() + timeout;
+    for(;;){
+      const i = this.buf.indexOf(10);
+      if(i >= 0){ const l = dec.decode(this.buf.subarray(0,i)).replace(/\r$/,''); this.buf = this.buf.slice(i+1); return l; }
+      if(this.closed) throw new Error('Verbindung getrennt');
+      const left = end - Date.now(); if(left <= 0) throw new Error('Keine Antwort vom Board');
+      await this.wait(left);
+    }
+  }
+  async readBytes(n, idle, onp){
+    const out = new Uint8Array(n); let got = 0, last = Date.now();
+    while(got < n){
+      if(this.buf.length){ const k = Math.min(n-got, this.buf.length); out.set(this.buf.subarray(0,k), got); got += k; this.buf = this.buf.slice(k); last = Date.now(); onp && onp(got/n); continue; }
+      if(this.closed) throw new Error('Verbindung getrennt');
+      const left = last + idle - Date.now(); if(left <= 0) throw new Error('Übertragung abgebrochen');
+      await this.wait(left);
+    }
+    return out;
+  }
+  ended(){ if(this.closed) return; this.closed = true; this.wake(); if(!this.intentional) onDisconnect(this); }
+}
+
+class SerialLink extends Link {
+  static async open(port){
+    await port.open({baudRate:115200, bufferSize:65536});
+    try{ await port.setSignals({dataTerminalReady:true, requestToSend:true}); }catch(e){}
+    const l = new SerialLink(); l.port = port;
+    l.reader = port.readable.getReader(); l.writer = port.writable.getWriter(); l.loop(); return l;
+  }
+  async loop(){ try{ for(;;){ const {value, done} = await this.reader.read(); if(done) break; if(value) this.push(value); } }catch(e){} this.ended(); }
+  async write(u8){ await this.writer.write(u8); }
+  async close(){ this.intentional = true; this.closed = true; this.wake();
+    try{ await this.reader.cancel(); }catch(e){} try{ this.reader.releaseLock(); }catch(e){}
+    try{ this.writer.releaseLock(); }catch(e){} try{ await this.port.close(); }catch(e){} }
+}
+
+class UsbLink extends Link {
+  static async prepare(dev){
+    if(!dev.opened) await dev.open();
+    if(!dev.configuration) await dev.selectConfiguration(1);
+    return dev.configuration.interfaces.filter(i => i.alternates[0].interfaceClass === 10).reverse();
+  }
+  static async open(dev, dif){
+    const alt = dif.alternates[0];
+    const epIn = alt.endpoints.find(e => e.direction === 'in' && e.type === 'bulk');
+    const epOut = alt.endpoints.find(e => e.direction === 'out' && e.type === 'bulk');
+    await dev.claimInterface(dif.interfaceNumber);
+    const l = new UsbLink(); l.dev = dev; l.ifs = [dif.interfaceNumber]; l.epIn = epIn.endpointNumber; l.epOut = epOut.endpointNumber;
+    const comm = dev.configuration.interfaces.find(i => i.interfaceNumber === dif.interfaceNumber-1 && i.alternates[0].interfaceClass === 2);
+    if(comm){
+      try{ await dev.claimInterface(comm.interfaceNumber); l.ifs.push(comm.interfaceNumber);
+        await dev.controlTransferOut({requestType:'class', recipient:'interface', request:0x22, value:3, index:comm.interfaceNumber}); }
+      catch(e){ log('Steuerleitung: ' + e.message); }
+    }
+    l.loop(); return l;
+  }
+  async loop(){
+    try{ while(!this.closed){ const r = await this.dev.transferIn(this.epIn, 512);
+      if(r.data && r.data.byteLength) this.push(new Uint8Array(r.data.buffer, r.data.byteOffset, r.data.byteLength).slice()); } }
+    catch(e){} this.ended();
+  }
+  async write(u8){ for(let o = 0; o < u8.length; o += 16384) await this.dev.transferOut(this.epOut, u8.subarray(o, o+16384)); }
+  async close(){ this.intentional = true; this.closed = true; this.wake();
+    for(const i of this.ifs){ try{ await this.dev.releaseInterface(i); }catch(e){} }
+    try{ await this.dev.close(); }catch(e){} }
+}
+
+function transport(){
+  const t = $('transport').value;
+  if(t !== 'auto') return t;
+  if(/Android/i.test(navigator.userAgent) && navigator.usb) return 'usb';
+  return navigator.serial ? 'serial' : (navigator.usb ? 'usb' : null);
+}
+
+async function probe(l){
+  l.clear(); await l.write(enc.encode('\nPING\n'));
+  const end = Date.now() + 1200;
+  while(Date.now() < end){
+    const line = await l.readLine(end - Date.now()).catch(() => null);
+    if(line == null) break;
+    const m = line.match(/PONG (\w+)/); if(m) return m[1];
+  }
+  return null;
+}
+
+async function connect(interactive){
+  const t = transport();
+  if(!t){ setBanner('Dieser Browser kann keine USB-Geräte ansprechen. Bitte Chrome verwenden (Android oder Mac/PC).'); return false; }
+  if(t === 'usb'){
+    let devs = (await navigator.usb.getDevices()).filter(d => d.vendorId === VID);
+    if(interactive){ try{ const d = await navigator.usb.requestDevice({filters:[{vendorId:VID}]}); devs = [d, ...devs.filter(x => x !== d)]; }catch(e){ return false; } }
+    for(const dev of devs){
+      let cands; try{ cands = await UsbLink.prepare(dev); }catch(e){ log('Öffnen: ' + e.message); continue; }
+      for(const dif of cands){
+        let l; try{ l = await UsbLink.open(dev, dif); }catch(e){ log('Interface ' + dif.interfaceNumber + ': ' + e.message); continue; }
+        const m = await probe(l);
+        if(m){ return attach(l, m); }
+        l.intentional = true; for(const i of l.ifs){ try{ await dev.releaseInterface(i); }catch(e){} } l.closed = true; l.wake();
+      }
+    }
+  } else {
+    let ports = (await navigator.serial.getPorts()).filter(p => p.getInfo().usbVendorId === VID);
+    if(interactive){ try{ const p = await navigator.serial.requestPort({filters:[{usbVendorId:VID}]}); ports = [p, ...ports.filter(x => x !== p)]; }catch(e){ return false; } }
+    for(const port of ports){
+      let l; try{ l = await SerialLink.open(port); }catch(e){ log('Port: ' + e.message); continue; }
+      const m = await probe(l);
+      if(m) return attach(l, m);
+      await l.close();
+    }
+  }
+  if(interactive) setBanner(t === 'serial'
+    ? 'Keine Antwort. Wähle beim Verbinden den anderen Port (meist der mit „CDC2“ bzw. „data“). Wurde die neue boot.py schon per Reset aktiviert?'
+    : 'Keine Antwort vom Board. Ist die neue boot.py aufgespielt und der Feather einmal per Reset-Knopf neu gestartet?');
+  return false;
+}
+
+async function attach(l, m){
+  link = l; mode = m; log('Verbunden, Modus: ' + m);
+  await refresh();
+  if(mode === 'upload' && labelsDirty) await saveLabels().catch(e => log(e.message));
+  return true;
+}
+
+function onDisconnect(l){
+  if(l !== link) return;
+  link = null; mode = null; log('Verbindung getrennt'); updateUI();
+  setBanner('Verbindung getrennt. Board einstecken und neu verbinden.');
+}
+
+async function rpc(line, timeout = 4000){
+  await link.write(enc.encode(line + '\n'));
+  const r = await link.readLine(timeout);
+  if(r.startsWith('ERR')) throw new Error(errText(r.slice(4)));
+  return r;
+}
+function errText(e){
+  return ({voll:'Nicht genug Speicher auf dem Board', readonly:'Board ist nicht im Upload-Modus', timeout:'Übertragung abgebrochen', fehlt:'Datei fehlt', name:'Ungültiger Dateiname'})[e] || ('Fehler: ' + e);
+}
+
+async function refresh(){
+  const head = (await rpc('LIST')).split(' ');
+  free = +head[1]; mode = head[2];
+  const sizes = {};
+  for(;;){ const l = await link.readLine(4000); if(l === 'END') break; const [n, s] = l.split(' '); sizes[n] = +s; }
+  slots.forEach((s, i) => s.size = sizes[i + '.wav'] || 0);
+  if(sizes['labels.json'] && !labelsDirty){
+    try{ const j = JSON.parse(dec.decode(await getFile('labels.json')));
+      slots.forEach((s, i) => s.label = j[i] || ''); }catch(e){ log('labels.json: ' + e.message); }
+  }
+  updateUI();
+}
+
+async function getFile(name, onp){
+  const r = await rpc('GET ' + name);
+  return link.readBytes(+r.split(' ')[1], 4000, onp);
+}
+
+async function putFile(name, bytes, onp){
+  const r = await rpc('PUT ' + name + ' ' + bytes.length, 6000);
+  if(r !== 'READY') throw new Error('Unerwartete Antwort: ' + r);
+  const step = 4096;
+  for(let o = 0; o < bytes.length; o += step){ await link.write(bytes.subarray(o, o + step)); onp && onp(Math.min(1,(o+step)/bytes.length)); }
+  const ok = await link.readLine(20000);
+  if(ok !== 'OK') throw new Error(ok.startsWith('ERR') ? errText(ok.slice(4)) : 'Unerwartete Antwort: ' + ok);
+}
+
+async function switchMode(target){
+  setBanner(target === 'upload' ? 'Board wechselt in den Upload-Modus …' : 'Board startet im Spielmodus neu …');
+  const old = link;
+  try{ await rpc(target === 'upload' ? 'UPLOAD' : 'EXIT'); }catch(e){ log(e.message); }
+  old.intentional = true; await old.close(); link = null; mode = null; updateUI();
+  await sleep(2500);
+  for(let i = 0; i < 20; i++){
+    try{ if(await connect(false)) return true; }catch(e){ log(e.message); }
+    await sleep(1000);
+  }
+  setBanner('Board neu gestartet, aber nicht wieder gefunden. Bitte auf „Verbinden“ tippen.');
+  return false;
+}
+
+async function ensureUpload(){
+  if(!link) throw new Error('Kein Board verbunden');
+  if(mode === 'upload') return;
+  if(!await switchMode('upload') || mode !== 'upload') throw new Error('Upload-Modus nicht erreicht');
+}
+
+async function saveLabels(){
+  const j = {}; slots.forEach((s, i) => { if(s.label) j[i] = s.label; });
+  await putFile('labels.json', enc.encode(JSON.stringify(j)));
+  labelsDirty = false;
+}
+
+// ---------------- Audio ----------------
+function wavBytes(d){
+  const b = new ArrayBuffer(44 + d.length*2), v = new DataView(b);
+  const s = (o, t) => { for(let i = 0; i < t.length; i++) v.setUint8(o+i, t.charCodeAt(i)); };
+  s(0,'RIFF'); v.setUint32(4, 36 + d.length*2, true); s(8,'WAVE'); s(12,'fmt ');
+  v.setUint32(16,16,true); v.setUint16(20,1,true); v.setUint16(22,1,true); v.setUint32(24,SR,true);
+  v.setUint32(28,SR*2,true); v.setUint16(32,2,true); v.setUint16(34,16,true); s(36,'data'); v.setUint32(40,d.length*2,true);
+  for(let i = 0; i < d.length; i++){ const x = Math.max(-1, Math.min(1, d[i])); v.setInt16(44+i*2, x < 0 ? x*32768 : x*32767, true); }
+  return new Uint8Array(b);
+}
+
+async function render(dr){
+  const dur = Math.max(0.02, dr.end - dr.start), len = Math.ceil(dur*SR);
+  const oc = new OfflineAudioContext(1, len, SR);
+  const src = oc.createBufferSource(); src.buffer = dr.buf; src.connect(oc.destination);
+  src.start(0, dr.start, dur);
+  const d = (await oc.startRendering()).getChannelData(0).slice();
+  let g = Math.pow(10, dr.gain/20);
+  if(dr.norm){ let pk = 0; for(const x of d) pk = Math.max(pk, Math.abs(x)); if(pk > 0.0001) g *= 0.89/pk; }
+  const fi = Math.min(len, Math.round(SR*0.004)), fo = dr.fade ? Math.min(len, Math.round(SR*0.03)) : fi;
+  for(let i = 0; i < len; i++){
+    let e = g; if(i < fi) e *= i/fi; if(i > len - fo) e *= (len - i)/fo;
+    d[i] *= e;
+  }
+  dr.out = d; dr.wav = wavBytes(d);
+}
+
+function autoTrim(dr){
+  const ch = dr.buf.getChannelData(0), sr = dr.buf.sampleRate;
+  let pk = 0; for(const x of ch) pk = Math.max(pk, Math.abs(x));
+  const th = Math.max(0.01, pk*0.06);
+  let a = 0, b = ch.length - 1;
+  while(a < ch.length && Math.abs(ch[a]) < th) a++;
+  while(b > a && Math.abs(ch[b]) < th) b--;
+  dr.start = Math.max(0, a/sr - 0.01); dr.end = Math.min(dr.buf.duration, b/sr + 0.08);
+  if(dr.end - dr.start < 0.02){ dr.start = 0; dr.end = dr.buf.duration; }
+}
+
+function playData(d){
+  const a = ac(); a.resume();
+  const b = a.createBuffer(1, d.length, SR); b.copyToChannel(d, 0);
+  const s = a.createBufferSource(); s.buffer = b; s.connect(a.destination); s.start();
+}
+
+async function loadSource(arrayBuf){
+  const buf = await ac().decodeAudioData(arrayBuf);
+  const dr = {buf, start:0, end:buf.duration, gain:0, norm:true, fade:true, out:null, wav:null};
+  autoTrim(dr);
+  if(dr.end - dr.start > 15){ dr.end = dr.start + 15; }
+  slots[sel].draft = dr;
+  await render(dr); showEditor(); updateGrid();
+}
+
+// ---------------- Aufnahme ----------------
+let recorder = null, recTimer = null;
+async function toggleRec(){
+  if(recorder){ recorder.stop(); return; }
+  let stream;
+  try{ stream = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false, noiseSuppression:false, autoGainControl:false}}); }
+  catch(e){ alert('Kein Mikrofonzugriff: ' + e.message); return; }
+  const chunks = [];
+  recorder = new MediaRecorder(stream);
+  recorder.ondataavailable = e => e.data.size && chunks.push(e.data);
+  recorder.onstop = async () => {
+    stream.getTracks().forEach(t => t.stop()); clearInterval(recTimer);
+    const type = recorder.mimeType; recorder = null;
+    $('rec').textContent = 'Aufnehmen'; $('rec').classList.remove('live'); $('recTime').textContent = '';
+    try{ await loadSource(await new Blob(chunks, {type}).arrayBuffer()); }catch(e){ alert('Aufnahme konnte nicht gelesen werden: ' + e.message); }
+  };
+  recorder.start();
+  const t0 = Date.now();
+  $('rec').textContent = 'Stopp'; $('rec').classList.add('live');
+  recTimer = setInterval(() => { const s = (Date.now()-t0)/1000; $('recTime').textContent = s.toFixed(1) + ' s'; if(s >= 15 && recorder) recorder.stop(); }, 100);
+}
+
+// ---------------- Oberfläche ----------------
+const rgb = c => `rgb(${c[0]},${c[1]},${c[2]})`;
+function updateGrid(){
+  $('grid').innerHTML = slots.map((s, i) => {
+    const full = s.size > 0, c = COLORS[i];
+    const style = full ? `background:${rgb(c)};box-shadow:0 0 18px rgba(${c},.45)` : `border-color:rgba(${c},.35)`;
+    const name = s.label ? esc(s.label) : (full ? '' : 'leer');
+    return `<button class="key${full?' full':''}${i===sel?' sel':''}" data-i="${i}" style="${style}" aria-label="Taste ${i+1}">
+      <b>${i+1}</b><span>${name}</span><small>${full ? durOf(s.size).toFixed(1)+' s' : ''}</small>${s.draft?'<i class="dot" title="Ungespeicherter Entwurf"></i>':''}</button>`;
+  }).join('');
+  const used = slots.reduce((a, s) => a + s.size, 0);
+  $('free').textContent = link ? `Belegt: ${fmtKB(used)} · Frei auf dem Board: ${fmtKB(free)}` : '';
+}
+function esc(t){ return t.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]); }
+
+function updateUI(){
+  const p = $('pill');
+  p.className = link ? (mode === 'upload' ? 'up' : 'on') : '';
+  p.textContent = link ? (mode === 'upload' ? 'Upload-Modus' : 'verbunden · Spielmodus') : 'nicht verbunden';
+  $('btnConnect').hidden = !!link;
+  const bm = $('btnMode'); bm.hidden = !link;
+  bm.textContent = mode === 'upload' ? 'Fertig – zurück zum Spielmodus' : 'Upload-Modus starten';
+  bm.className = mode === 'upload' ? 'pri' : '';
+  if(link) setBanner(mode === 'upload'
+    ? 'Upload-Modus: Du kannst Sounds speichern und löschen. Am Board lassen sich Tasten zum Probehören drücken. Danach „Fertig“ tippen.'
+    : 'Verbunden. Sounds lassen sich anhören. Beim Speichern wechselt das Board automatisch in den Upload-Modus.');
+  updateGrid(); showEditor();
+}
+
+function showEditor(){
+  const s = slots[sel], dr = s.draft;
+  $('edTitle').textContent = 'Taste ' + (sel+1) + (s.label ? ' · ' + s.label : '');
+  if(document.activeElement !== $('label')) $('label').value = s.label;
+  $('boardRow').hidden = !(link && s.size);
+  $('boardInfo').textContent = s.size ? `Auf dem Board: ${durOf(s.size).toFixed(2)} s, ${fmtKB(s.size)}` : '';
+  $('draftBox').hidden = !dr;
+  $('btnSave').disabled = !link || busy;
+  ['btnBoardPlay','btnBoardEdit','btnDel','btnMode'].forEach(id => $(id).disabled = busy);
+  if(!dr) return;
+  const D = dr.buf.duration;
+  $('start').value = Math.round(dr.start/D*1000); $('end').value = Math.round(dr.end/D*1000);
+  $('startT').textContent = dr.start.toFixed(2) + ' s'; $('endT').textContent = dr.end.toFixed(2) + ' s';
+  $('gain').value = dr.gain; $('gainT').textContent = (dr.gain > 0 ? '+' : '') + dr.gain + ' dB';
+  $('norm').checked = dr.norm; $('fade').checked = dr.fade;
+  if(dr.wav){
+    const sz = dr.wav.length, room = free + s.size;
+    $('info').textContent = `Ergebnis: ${(dr.end-dr.start).toFixed(2)} s · ${fmtKB(sz)}` + (link && sz > room - 4096 ? ' · zu groß für den freien Speicher!' : '');
+  }
+  draw();
+}
+
+function draw(){
+  const dr = slots[sel].draft, cv = $('wave'); if(!dr) return;
+  const w = cv.clientWidth, h = cv.clientHeight, dpr = devicePixelRatio || 1;
+  cv.width = w*dpr; cv.height = h*dpr;
+  const g = cv.getContext('2d'); g.scale(dpr, dpr); g.clearRect(0,0,w,h);
+  const ch = dr.buf.getChannelData(0), D = dr.buf.duration, per = Math.max(1, Math.floor(ch.length/w));
+  const x0 = dr.start/D*w, x1 = dr.end/D*w, c = COLORS[sel];
+  for(let x = 0; x < w; x++){
+    let mn = 0, mx = 0; const o = x*per;
+    for(let k = 0; k < per && o+k < ch.length; k += 4){ const v = ch[o+k]; if(v < mn) mn = v; if(v > mx) mx = v; }
+    g.fillStyle = (x >= x0 && x <= x1) ? rgb(c) : '#3a3f4c';
+    g.fillRect(x, h/2 - mx*h/2, 1, Math.max(1, (mx-mn)*h/2));
+  }
+  g.fillStyle = 'rgba(0,0,0,.45)'; g.fillRect(0,0,x0,h); g.fillRect(x1,0,w-x1,h);
+  g.fillStyle = '#fff'; g.fillRect(x0-1,0,2,h); g.fillRect(x1-1,0,2,h);
+}
+
+let rt = null;
+function changed(){ const dr = slots[sel].draft; if(!dr) return; clearTimeout(rt); showEditor(); rt = setTimeout(async () => { await render(dr); showEditor(); }, 120); }
+
+async function run(label, fn){
+  if(busy) return; busy = true; showEditor();
+  try{ await fn(); }catch(e){ log(label + ': ' + e.message); setBanner(label + ' fehlgeschlagen: ' + e.message); }
+  finally{ busy = false; progress(null); updateUI(); }
+}
+
+// ---------------- Events ----------------
+$('grid').addEventListener('click', e => { const k = e.target.closest('.key'); if(!k) return; sel = +k.dataset.i; updateGrid(); showEditor(); });
+$('btnConnect').onclick = () => run('Verbinden', () => connect(true));
+$('btnMode').onclick = () => run('Moduswechsel', () => switchMode(mode === 'upload' ? 'normal' : 'upload'));
+$('rec').onclick = toggleRec;
+$('btnFile').onclick = () => $('file').click();
+$('file').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if(!f) return;
+  try{ await loadSource(await f.arrayBuffer()); }catch(err){ alert('Datei konnte nicht gelesen werden: ' + err.message); } };
+$('label').oninput = e => { slots[sel].label = e.target.value.trim(); labelsDirty = true; updateGrid(); $('edTitle').textContent = 'Taste ' + (sel+1) + (slots[sel].label ? ' · ' + slots[sel].label : ''); };
+$('label').onchange = () => { if(link && mode === 'upload') run('Name speichern', saveLabels); };
+$('start').oninput = e => { const dr = slots[sel].draft; dr.start = Math.min(+e.target.value/1000*dr.buf.duration, dr.end - 0.02); changed(); };
+$('end').oninput = e => { const dr = slots[sel].draft; dr.end = Math.max(+e.target.value/1000*dr.buf.duration, dr.start + 0.02); changed(); };
+$('gain').oninput = e => { slots[sel].draft.gain = +e.target.value; changed(); };
+$('norm').onchange = e => { slots[sel].draft.norm = e.target.checked; changed(); };
+$('fade').onchange = e => { slots[sel].draft.fade = e.target.checked; changed(); };
+$('btnTrim').onclick = () => { autoTrim(slots[sel].draft); changed(); };
+$('btnPreview').onclick = () => { const dr = slots[sel].draft; dr.out && playData(dr.out); };
+$('btnDownload').onclick = () => { const dr = slots[sel].draft; if(!dr.wav) return;
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([dr.wav], {type:'audio/wav'}));
+  a.download = sel + '.wav'; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 5000); };
+$('btnSave').onclick = () => run('Speichern', async () => {
+  const i = sel, dr = slots[i].draft; if(!dr) return;
+  if(rt){ clearTimeout(rt); await render(dr); }
+  await ensureUpload();
+  if(dr.wav.length > free + slots[i].size - 4096) throw new Error('Nicht genug Speicher auf dem Board');
+  setBanner(`Speichere Taste ${i+1} …`);
+  await putFile(i + '.wav', dr.wav, progress);
+  if(labelsDirty) await saveLabels();
+  slots[i].draft = null; await refresh();
+  setBanner(`Taste ${i+1} gespeichert. Weitere Sounds speichern oder „Fertig“ tippen.`);
+});
+$('btnBoardPlay').onclick = () => run('Anhören', async () => {
+  const b = await getFile(sel + '.wav', progress);
+  const buf = await ac().decodeAudioData(b.buffer.slice(0));
+  ac().resume(); const s = ac().createBufferSource(); s.buffer = buf; s.connect(ac().destination); s.start();
+});
+$('btnBoardEdit').onclick = () => run('Laden', async () => { const b = await getFile(sel + '.wav', progress); await loadSource(b.buffer.slice(0)); });
+$('btnDel').onclick = () => run('Löschen', async () => {
+  if(!confirm(`Sound auf Taste ${sel+1} vom Board löschen?`)) return;
+  await ensureUpload(); await rpc('DEL ' + sel + '.wav'); await refresh();
+});
+addEventListener('resize', () => draw());
+if(navigator.usb) navigator.usb.addEventListener('disconnect', e => { if(link && link.dev === e.device) link.ended(); });
+
+updateUI();
+if(!navigator.usb && !navigator.serial) setBanner('Dieser Browser kann keine USB-Geräte ansprechen. Bitte Chrome verwenden. Sounds erstellen und herunterladen geht trotzdem.');
+else connect(false).catch(() => {});
+}
+</script>
+</body>
+</html>
