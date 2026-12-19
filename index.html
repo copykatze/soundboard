@@ -88,12 +88,17 @@ header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:fle
 #volPanel label{font-size:14px;color:var(--mute)}
 #swPanel{margin-top:10px;background:var(--panel);border:1px solid var(--acc);border-radius:12px;padding:12px}
 #swPanel .row{margin-top:10px}
+#swMap{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:10px 0 4px}
+#swMap span{background:#0f1218;border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:14px}
 .opt{display:flex;gap:10px;align-items:flex-start;padding:10px 0;border-bottom:1px solid var(--line);cursor:pointer}
 .opt input{width:20px;height:20px;margin-top:2px;accent-color:var(--acc);flex:none}
 .opt span{display:block;font-size:14px;color:var(--mute)}
 #bankTabs{display:flex;gap:6px;margin-bottom:8px}
 #batch{margin-top:10px;background:var(--panel);border:1px solid var(--acc);border-radius:12px;padding:12px}
 #batch .row{margin-top:10px}
+#bProg{margin-top:10px;font-size:14px}
+.pbar{height:8px;background:#222735;border-radius:4px;overflow:hidden;margin-top:6px}
+.pbar i{display:block;height:100%;width:0;background:var(--acc);transition:width .2s}
 .bopts{display:flex;flex-wrap:wrap;gap:4px 16px;align-items:center;margin-top:6px;font-size:15px}
 .bopts select{min-height:44px;border-radius:10px;background:#0f1218;border:1px solid var(--line);padding:0 8px;margin-left:6px}
 #bList{margin:8px 0 0;padding-left:22px;font-size:14px}
@@ -106,8 +111,8 @@ header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:fle
 </style>
 <section>
   <div id="bankTabs" hidden>
-    <button data-b="0" class="on">Bank A</button>
-    <button data-b="1">Bank B · umgelegt</button>
+    <button data-b="0" class="on">Bank A · Schalter links</button>
+    <button data-b="1">Bank B · Schalter rechts</button>
   </div>
   <div id="wrap"><span id="usb" class="top">USB</span><div id="grid"></div></div>
   <div id="tools">
@@ -116,6 +121,10 @@ header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:fle
     <button id="btnSw">Schalter: <span id="swNow">Loop</span></button>
     <button id="btnMulti">Mehrere Dateien hochladen</button>
     <input type="file" id="files" multiple accept="audio/*,.wav,.mp3,.m4a,.ogg,.flac,.aac,.opus,.webm" hidden>
+  </div>
+  <div id="bProg" hidden>
+    <div id="bStatus"></div>
+    <div class="pbar"><i id="bFill"></i></div>
   </div>
   <div id="batch" hidden>
     <b id="bTitle">Mehrere Dateien</b>
@@ -134,6 +143,9 @@ header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:fle
   <div id="swPanel" hidden>
     <b>Funktion des Schalters</b>
     <div id="swOpts"></div>
+    <div id="swMap"></div>
+    <label class="chk"><input type="checkbox" id="swInv"> Seiten tauschen (falls links und rechts am Board verkehrt sind)</label>
+    <div id="swLive" class="mute"></div>
     <div id="swHint" class="mute"></div>
     <div class="row">
       <button id="btnSwOk" class="pri">Übernehmen</button>
@@ -233,7 +245,7 @@ summary{min-height:44px;display:flex;align-items:center;cursor:pointer}
   </select>
   <p>Format auf dem Board: WAV, mono, 16 Bit, 22050 Hz. Reset-Knopf am Feather beendet den Upload-Modus jederzeit.</p>
   <div id="log"></div>
-  <p>App-Version 4.4</p>
+  <p>App-Version 4.6</p>
 </details>
 
 </main>
@@ -259,7 +271,7 @@ const fname = i => (cur ? 'b/' : '') + i + '.wav';
 let colorDirty = false;
 let sel = 0, link = null, mode = null, free = 0, busy = false, labelsDirty = false;
 let dir = null; // Ordner "sounds" auf dem Feather-Laufwerk (Dateimodus)
-let rot = 180, settings = {volume:0.8, switch:'loop'};
+let rot = 180, settings = {volume:0.8, switch:'loop', invert:false};
 try{ const r = localStorage.getItem('rot'); if(r !== null) rot = +r; }catch(e){}
 // Taste, die bei gedrehter Ansicht an Zeile r, Spalte c angezeigt wird
 const keyAt = (r, c) => rot === 0 ? r*4+c : rot === 90 ? (3-c)*4+r : rot === 180 ? (3-r)*4+(3-c) : c*4+(3-r);
@@ -454,7 +466,7 @@ async function openFolder(){
 }
 
 async function refresh(){
-  const sizes = {}; let boardVol = null, boardSwitch = null;
+  const sizes = {}; let boardVol = null, boardSwitch = null, boardInv = null;
   if(dir){
     for await (const [n, h] of dir.entries()){
       if(h.kind === 'file') sizes[n] = (await h.getFile()).size;
@@ -462,15 +474,16 @@ async function refresh(){
     }
   } else {
     const head = (await rpc('LIST')).split(' ');
-    free = +head[1]; mode = head[2]; if(head[3] != null) boardVol = +head[3]/100; if(head[4]) boardSwitch = head[4];
+    free = +head[1]; mode = head[2]; if(head[3] != null) boardVol = +head[3]/100; if(head[4]) boardSwitch = head[4]; if(head[5] != null) boardInv = head[5] === '1';
     for(;;){ const l = await link.readLine(4000); if(l === 'END') break; const [n, s] = l.split(' '); sizes[n] = +s; }
   }
   banks.forEach((bk, b) => bk.forEach((s, i) => s.size = sizes[(b ? 'b/' : '') + i + '.wav'] || 0));
   if(sizes['settings.json']){
-    try{ settings = Object.assign({volume:0.8, switch:'loop'}, JSON.parse(dec.decode(await getFile('settings.json')))); }catch(e){ log('settings.json: ' + e.message); }
+    try{ settings = Object.assign({volume:0.8, switch:'loop', invert:false}, JSON.parse(dec.decode(await getFile('settings.json')))); }catch(e){ log('settings.json: ' + e.message); }
   }
   if(boardVol != null) settings.volume = boardVol;
   if(boardSwitch) settings.switch = boardSwitch;
+  if(boardInv != null) settings.invert = boardInv;
   showSwitch();
   showVolume();
   if(sizes['labels.json'] && !labelsDirty){
@@ -591,13 +604,23 @@ async function applyVol(){
 
 // Schalterfunktion
 const SWITCH = {
-  loop:  ['Loop', 'Umgelegt startet eine Taste ihren Sound in Endlosschleife, nochmal drücken stoppt. Die Tasten leuchten dann gedimmt.'],
-  bank:  ['Zwei Sound-Bänke', 'Umgelegt spielen die Tasten eine zweite Bank mit 16 weiteren Sounds und eigenen Farben. Beide Bänke bearbeitest du hier über die Reiter über dem Raster.'],
-  quiet: ['Leise-Modus', 'Umgelegt spielt alles deutlich leiser (30 % der eingestellten Lautstärke), praktisch für abends.'],
-  midi:  ['MIDI-Controller', 'Umgelegt spielen die Tasten keine Sounds, sondern senden MIDI-Noten per USB an Computer oder Tablet (Taste 1 = C2, Note 36, aufwärts).'],
-  none:  ['Keine Funktion', 'Der Schalter wird ignoriert.']
+  loop:  ['Loop', 'Rechts startet eine Taste ihren Sound in Endlosschleife, nochmal drücken stoppt. Die Tasten leuchten dann gedimmt.', 'normal', 'Loop'],
+  bank:  ['Zwei Sound-Bänke', 'Rechts spielen die Tasten eine zweite Bank mit 16 weiteren Sounds und eigenen Farben. Beide Bänke bearbeitest du über die Reiter über dem Raster.', 'Bank A', 'Bank B'],
+  quiet: ['Leise-Modus', 'Rechts spielt alles mit 30 % der eingestellten Lautstärke, die Tasten leuchten gedimmt.', 'normal laut', 'leise'],
+  midi:  ['MIDI-Controller', 'Rechts senden die Tasten MIDI-Noten per USB an Computer oder Tablet statt Sounds abzuspielen (Taste 1 = C2, Note 36, aufwärts). Alle Tasten leuchten dann violett.', 'Sounds', 'MIDI'],
+  none:  ['Keine Funktion', 'Der Schalter wird ignoriert.', '–', '–']
 };
-let swOrig = null;
+let swOrig = null, swPoll = null;
+function swMap(){
+  const r = document.querySelector('#swOpts input:checked'); const m = r ? r.value : settings.switch;
+  const [, , L, R] = SWITCH[m];
+  $('swMap').innerHTML = `<span>Schalter <b>links</b>: ${L}</span><span>Schalter <b>rechts</b>: ${R}</span>`;
+}
+async function pollState(){
+  if($('swPanel').hidden || !link || busy){ return; }
+  try{ const r = (await rpc('STATE', 1500)).split(' ');
+    $('swLive').textContent = `Dein Schalter steht gerade ${r[1]}.`; }catch(e){}
+}
 function showSwitch(){
   const m = SWITCH[settings.switch] ? settings.switch : 'loop';
   $('swNow').textContent = SWITCH[m][0];
@@ -617,15 +640,19 @@ function openSw(){
   $('btnSwOk').textContent = dir ? 'Übernehmen und neu starten' : 'Übernehmen';
   $('swHint').textContent = !online() ? 'Erst mit dem Board verbinden.'
     : dir ? 'Beim Übernehmen lädt der Feather seinen Code kurz neu (etwa 2 Sekunden).' : 'Wirkt sofort, ohne Neustart.';
+  $('swInv').checked = !!settings.invert;
+  $('swLive').textContent = link ? '' : 'Tipp: Beim Umlegen läuft am Board ein Lichtstreifen in die Richtung, in die du den Schalter bewegt hast.';
+  swMap();
   $('swPanel').hidden = false; $('btnSw').hidden = true;
   $('swPanel').scrollIntoView({behavior:'smooth', block:'center'});
+  clearInterval(swPoll); if(link){ pollState(); swPoll = setInterval(pollState, 1000); }
 }
-function closeSw(){ $('swPanel').hidden = true; $('btnSw').hidden = false; }
+function closeSw(){ $('swPanel').hidden = true; $('btnSw').hidden = false; clearInterval(swPoll); }
 async function applySw(){
   const r = document.querySelector('#swOpts input:checked'); if(!r) return;
-  const m = r.value;
-  if(dir){ settings.switch = m; await putFile('settings.json', enc.encode(JSON.stringify(settings))); }
-  else { await rpc('SWITCH ' + m); settings.switch = m; }
+  const m = r.value, inv = $('swInv').checked;
+  if(dir){ settings.switch = m; settings.invert = inv; await putFile('settings.json', enc.encode(JSON.stringify(settings))); }
+  else { await rpc('SWITCH ' + m); await rpc('INVERT ' + (inv ? 1 : 0)); settings.switch = m; settings.invert = inv; }
   closeSw(); showSwitch();
   setBanner('Schalter: ' + SWITCH[m][0] + ' ist eingestellt.');
 }
@@ -684,18 +711,22 @@ function showBatch(){
 function closeBatch(){ batch = null; $('batch').hidden = true; $('btnMulti').hidden = false; }
 async function sendBatch(){
   const go = batch.filter(it => it.idx != null);
+  try{ await sendBatchInner(go); }catch(e){ $('bStatus').textContent = 'Abgebrochen: ' + e.message; throw e; }
+}
+async function sendBatchInner(go){
   await ensureUpload();
+  const bp = (t, p) => { $('bProg').hidden = false; $('bStatus').textContent = t; $('bFill').style.width = (p*100).toFixed(1) + '%'; };
+  $('bProg').scrollIntoView({behavior:'smooth', block:'center'});
   for(const [k, it] of go.entries()){
-    setBanner(`Sende ${k+1} von ${go.length}: ${it.name} an Taste ${num(it.idx)} …`);
-    progress(k / go.length);
+    bp(`Sende ${k+1} von ${go.length}: ${it.name} an Taste ${num(it.idx)} …`, k / go.length);
     await putFile(fname(it.idx), it.dr.wav);
     if($('bNames').checked && it.label){ slots[it.idx].label = it.label; labelsDirty = true; }
     slots[it.idx].draft = null;
   }
-  progress(1);
   if(labelsDirty) await saveLabels();
+  bp(`Fertig: ${go.length} Sounds gespeichert.`, 1);
   closeBatch(); await refresh();
-  setBanner(`${go.length} Sounds gespeichert.`);
+  setTimeout(() => { $('bProg').hidden = true; }, 6000);
 }
 
 // Seitenname
@@ -890,6 +921,7 @@ $('bStart').onchange = showBatch; $('bEmpty').onchange = showBatch;
 $('btnBatchCancel').onclick = closeBatch;
 $('btnBatchGo').onclick = () => run('Mehrere senden', sendBatch);
 $('btnSwCancel').onclick = closeSw;
+$('swOpts').onchange = swMap;
 $('btnSwOk').onclick = () => run('Schalter', applySw);
 $('bankTabs').onclick = e => { const b = e.target.closest('button'); if(b) setBank(+b.dataset.b); };
 function pickColor(hex){
