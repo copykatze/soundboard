@@ -66,9 +66,25 @@ header{display:flex;justify-content:space-between;align-items:flex-start;gap:12p
 .key.sel{outline:3px solid #fff;outline-offset:2px}
 .key .dot{position:absolute;top:6px;right:6px;width:9px;height:9px;border-radius:50%;background:var(--acc);box-shadow:0 0 0 2px #05060a}
 #free{margin-top:6px}
+#wrap{position:relative;padding:14px}
+#usb{position:absolute;z-index:1;background:#c9ced9;color:#0d0f14;font:800 11px/1 "Schibsted Grotesk",sans-serif;padding:5px 10px;border-radius:5px;letter-spacing:.05em}
+#usb.top{top:0;left:50%;transform:translateX(-50%)}
+#usb.bottom{bottom:0;left:50%;transform:translateX(-50%)}
+#usb.left{left:0;top:50%;transform:translateY(-50%);writing-mode:vertical-rl;padding:10px 5px}
+#usb.right{right:0;top:50%;transform:translateY(-50%);writing-mode:vertical-rl;padding:10px 5px}
+#tools{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px;align-items:center;margin-top:10px}
+#vol{display:flex;flex-direction:column}
+#vol label{font-size:14px;color:var(--mute)}
 </style>
 <section>
-  <div id="grid"></div>
+  <div id="wrap"><span id="usb" class="top">USB</span><div id="grid"></div></div>
+  <div id="tools">
+    <button id="btnRot" aria-label="Ansicht drehen">Drehen ↻</button>
+    <div id="vol">
+      <label for="volume">Lautstärke am Board <span id="volT">80 %</span></label>
+      <input type="range" id="volume" min="5" max="100" step="5" value="80">
+    </div>
+  </div>
   <div id="free" class="mute"></div>
 </section>
 
@@ -158,6 +174,11 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const slots = Array.from({length:16}, () => ({label:'', size:0, draft:null}));
 let sel = 0, link = null, mode = null, free = 0, busy = false, labelsDirty = false;
 let dir = null; // Ordner "sounds" auf dem Feather-Laufwerk (Dateimodus)
+let rot = 180, settings = {volume:0.8};
+try{ const r = localStorage.getItem('rot'); if(r !== null) rot = +r; }catch(e){}
+// Taste, die bei gedrehter Ansicht an Zeile r, Spalte c angezeigt wird
+const keyAt = (r, c) => rot === 0 ? r*4+c : rot === 90 ? (3-c)*4+r : rot === 180 ? (3-r)*4+(3-c) : c*4+(3-r);
+const USB_SIDE = {0:'bottom', 90:'left', 180:'top', 270:'right'};
 const online = () => !!(link || dir);
 let actx = null;
 const ac = () => actx || (actx = new AudioContext());
@@ -334,6 +355,10 @@ async function refresh(){
     for(;;){ const l = await link.readLine(4000); if(l === 'END') break; const [n, s] = l.split(' '); sizes[n] = +s; }
   }
   slots.forEach((s, i) => s.size = sizes[i + '.wav'] || 0);
+  if(sizes['settings.json']){
+    try{ settings = Object.assign({volume:0.8}, JSON.parse(dec.decode(await getFile('settings.json')))); }catch(e){ log('settings.json: ' + e.message); }
+  }
+  showVolume();
   if(sizes['labels.json'] && !labelsDirty){
     try{ const j = JSON.parse(dec.decode(await getFile('labels.json')));
       slots.forEach((s, i) => s.label = j[i] || ''); }catch(e){ log('labels.json: ' + e.message); }
@@ -390,6 +415,16 @@ async function saveLabels(){
   const j = {}; slots.forEach((s, i) => { if(s.label) j[i] = s.label; });
   await putFile('labels.json', enc.encode(JSON.stringify(j)));
   labelsDirty = false;
+}
+
+function showVolume(){
+  const p = Math.round(settings.volume*100);
+  $('volume').value = p; $('volT').textContent = p + ' %';
+}
+async function saveSettings(){
+  await ensureUpload();
+  await putFile('settings.json', enc.encode(JSON.stringify(settings)));
+  setBanner(`Lautstärke ${Math.round(settings.volume*100)} % gespeichert. Der Feather startet kurz neu.`);
 }
 
 // ---------------- Audio ----------------
@@ -470,7 +505,9 @@ async function toggleRec(){
 // ---------------- Oberfläche ----------------
 const rgb = c => `rgb(${c[0]},${c[1]},${c[2]})`;
 function updateGrid(){
-  $('grid').innerHTML = slots.map((s, i) => {
+  $('usb').className = USB_SIDE[rot];
+  const order = []; for(let r = 0; r < 4; r++) for(let c = 0; c < 4; c++) order.push(keyAt(r, c));
+  $('grid').innerHTML = order.map(i => { const s = slots[i];
     const full = s.size > 0, c = COLORS[i];
     const style = full ? `background:${rgb(c)};box-shadow:0 0 18px rgba(${c},.45)` : `border-color:rgba(${c},.35)`;
     const name = s.label ? esc(s.label) : (full ? '' : 'leer');
@@ -553,6 +590,13 @@ function run(label, fn){
 // ---------------- Events ----------------
 $('grid').addEventListener('click', e => { const k = e.target.closest('.key'); if(!k) return; sel = +k.dataset.i; updateGrid(); showEditor(); });
 $('btnConnect').onclick = () => run('Verbinden', () => connect(true));
+$('btnRot').onclick = () => { rot = (rot + 90) % 360; try{ localStorage.setItem('rot', rot); }catch(e){} updateGrid(); };
+$('volume').oninput = e => { $('volT').textContent = e.target.value + ' %'; };
+$('volume').onchange = e => {
+  settings.volume = +e.target.value/100;
+  if(online()) run('Lautstärke', saveSettings);
+  else setBanner('Zum Speichern der Lautstärke erst das Feather-Laufwerk wählen oder verbinden.');
+};
 $('btnFolder').onclick = () => run('Laufwerk öffnen', async () => { try{ await openFolder(); }catch(e){ if(e.name !== 'AbortError') throw e; } });
 $('btnMode').onclick = () => run('Moduswechsel', () => switchMode(mode === 'upload' ? 'normal' : 'upload'));
 $('rec').onclick = toggleRec;
