@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Trellis Sounds</title>
+<title>Soundboard</title>
 <meta name="theme-color" content="#0d0f14">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;600;800&display=swap" rel="stylesheet">
@@ -40,7 +40,8 @@ header{display:flex;justify-content:space-between;align-items:flex-start;gap:12p
 #bar i{display:block;height:100%;background:var(--acc);width:0}
 #banner.warn{background:#3a1416;border-color:var(--bad)}
 #banner.warn #bannerText{font-weight:600}
-#titleRow{display:flex;align-items:center;gap:6px}
+#titleRow{display:flex;align-items:center;gap:2px}
+#title{overflow-wrap:anywhere}
 #title{cursor:text;border-radius:6px;outline:none}
 #title:focus{box-shadow:0 0 0 2px var(--acc)}
 #btnTitle{min-height:44px;min-width:44px;padding:0;border:0;background:none;color:var(--mute);display:grid;place-items:center}
@@ -175,6 +176,7 @@ summary{min-height:44px;display:flex;align-items:center;cursor:pointer}
   </select>
   <p>Format auf dem Board: WAV, mono, 16 Bit, 22050 Hz. Reset-Knopf am Feather beendet den Upload-Modus jederzeit.</p>
   <div id="log"></div>
+  <p>App-Version 4.1</p>
 </details>
 
 </main>
@@ -182,6 +184,11 @@ summary{min-height:44px;display:flex;align-items:center;cursor:pointer}
 <script>
 {
 const SR = 22050, VID = 0x239A;
+// Jeder unerwartete Fehler erscheint sichtbar oben auf der Seite
+const showErr = m => { const b = document.getElementById('banner'); b.classList.add('warn');
+  document.getElementById('bannerText').textContent = 'Fehler in der App: ' + m; const l = document.getElementById('log'); if(l) l.textContent += 'Fehler: ' + m + '\n'; };
+addEventListener('error', e => showErr(e.message));
+addEventListener('unhandledrejection', e => showErr(e.reason && e.reason.message || String(e.reason)));
 const COLORS = [[255,0,0],[255,80,0],[255,200,0],[0,255,0],[0,255,120],[0,200,255],[0,0,255],[120,0,255],
   [255,0,200],[255,0,80],[255,120,120],[120,255,120],[120,120,255],[255,255,120],[120,255,255],[255,120,255]];
 const $ = id => document.getElementById(id);
@@ -331,7 +338,7 @@ async function connect(interactive){
 }
 
 async function attach(l, m){
-  link = l; mode = m; log('Verbunden, Modus: ' + m);
+  link = l; mode = m; found(); log('Verbunden, Modus: ' + m);
   await refresh();
   if(mode === 'upload' && labelsDirty) await saveLabels().catch(e => log(e.message));
   return true;
@@ -339,8 +346,23 @@ async function attach(l, m){
 
 function onDisconnect(l){
   if(l !== link) return;
-  link = null; mode = null; log('Verbindung getrennt'); updateUI();
-  setBanner('Verbindung getrennt. Board einstecken und neu verbinden.');
+  link = null; mode = null; log('Verbindung getrennt');
+  lose('usb', 'Die Verbindung zum Board ist getrennt. Ist das Kabel noch eingesteckt?');
+}
+
+// Verbindung verloren: deutlicher Hinweis + Knopf zum Neuverbinden
+let lost = null;
+function lose(kind, msg){
+  lost = kind; closeVol(false); updateUI();
+  $('banner').classList.add('warn'); setBanner(msg + ' Jetzt neu verbinden?');
+  $('btnReconnect').hidden = false;
+}
+function found(){ lost = null; $('banner').classList.remove('warn'); $('btnReconnect').hidden = true; }
+async function reconnect(){
+  if(lost === 'folder'){ await openFolder(); return; }
+  setBanner('Suche Board …');
+  if(await connect(false)) return;
+  if(!await connect(true) && lost) lose('usb', 'Board nicht gefunden.');
 }
 
 async function rpc(line, timeout = 4000){
@@ -357,28 +379,29 @@ async function openFolder(){
   let root = await showDirectoryPicker({id:'feather', mode:'readwrite'});
   if(root.name !== 'sounds') root = await root.getDirectoryHandle('sounds', {create:true});
   if(link){ await link.close(); link = null; mode = null; }
-  dir = root; free = Infinity; log('Ordner verbunden');
+  dir = root; free = Infinity; found(); log('Ordner verbunden');
   await refresh();
   if(labelsDirty) await saveLabels();
 }
 
 async function refresh(){
-  const sizes = {};
+  const sizes = {}; let boardVol = null;
   if(dir){
     for await (const [n, h] of dir.entries()) if(h.kind === 'file') sizes[n] = (await h.getFile()).size;
   } else {
     const head = (await rpc('LIST')).split(' ');
-    free = +head[1]; mode = head[2];
+    free = +head[1]; mode = head[2]; if(head[3] != null) boardVol = +head[3]/100;
     for(;;){ const l = await link.readLine(4000); if(l === 'END') break; const [n, s] = l.split(' '); sizes[n] = +s; }
   }
   slots.forEach((s, i) => s.size = sizes[i + '.wav'] || 0);
   if(sizes['settings.json']){
     try{ settings = Object.assign({volume:0.8}, JSON.parse(dec.decode(await getFile('settings.json')))); }catch(e){ log('settings.json: ' + e.message); }
   }
+  if(boardVol != null) settings.volume = boardVol;
   showVolume();
   if(sizes['labels.json'] && !labelsDirty){
     try{ const j = JSON.parse(dec.decode(await getFile('labels.json')));
-      slots.forEach((s, i) => s.label = j[i] || ''); }catch(e){ log('labels.json: ' + e.message); }
+      slots.forEach((s, i) => s.label = j[i] || ''); if(j.title) setTitle(j.title, false); }catch(e){ log('labels.json: ' + e.message); }
   }
   updateUI();
 }
@@ -412,7 +435,7 @@ async function switchMode(target){
     try{ if(await connect(false)) return true; }catch(e){ log(e.message); }
     await sleep(1000);
   }
-  setBanner('Board neu gestartet, aber nicht wieder gefunden. Bitte auf „Verbinden“ tippen.');
+  lose('usb', 'Das Board hat neu gestartet, die Verbindung ist dabei verloren gegangen.');
   return false;
 }
 
@@ -429,19 +452,67 @@ async function ensureUpload(){
 }
 
 async function saveLabels(){
-  const j = {}; slots.forEach((s, i) => { if(s.label) j[i] = s.label; });
+  const j = {title}; slots.forEach((s, i) => { if(s.label) j[i] = s.label; });
   await putFile('labels.json', enc.encode(JSON.stringify(j)));
   labelsDirty = false;
 }
 
 function showVolume(){
   const p = Math.round(settings.volume*100);
-  $('volume').value = p; $('volT').textContent = p + ' %';
+  $('volNow').textContent = p + ' %';
+  if($('volPanel').hidden){ $('volume').value = p; $('volT').textContent = p + ' %'; }
 }
-async function saveSettings(){
-  await ensureUpload();
-  await putFile('settings.json', enc.encode(JSON.stringify(settings)));
-  setBanner(`Lautstärke ${Math.round(settings.volume*100)} % gespeichert. Der Feather startet kurz neu.`);
+
+// Lautstärke: per Kabel sofort (Befehl VOL, ohne Neustart),
+// über das Laufwerk per settings.json (Feather lädt den Code kurz neu)
+let volOrig = null, volPending = null, volSending = false;
+function openVol(){
+  volOrig = settings.volume;
+  const p = Math.round(volOrig*100);
+  $('volume').value = p; $('volT').textContent = p + ' %';
+  $('volPanel').hidden = false; $('btnVol').hidden = true;
+  $('volPanel').scrollIntoView({behavior:'smooth', block:'center'});
+  $('btnVolOk').disabled = !online();
+  $('btnVolOk').textContent = dir ? 'Übernehmen und neu starten' : 'Übernehmen';
+  $('volHint').textContent = !online() ? 'Erst mit dem Board verbinden.'
+    : dir ? 'Beim Übernehmen lädt der Feather seinen Code kurz neu (etwa 2 Sekunden). Die Verbindung bleibt bestehen.'
+    : 'Wirkt sofort, ohne Neustart. Drück zum Testen eine Taste am Board.';
+}
+function closeVol(revert){
+  if($('volPanel').hidden) return;
+  $('volPanel').hidden = true; $('btnVol').hidden = false;
+  if(revert && link && volOrig != null && Math.abs(volOrig - +$('volume').value/100) > 0.001) pushVol(volOrig);
+  showVolume();
+}
+async function pushVol(v){
+  volPending = v; if(volSending || !link) return;
+  volSending = true;
+  while(volPending != null && link){
+    const x = volPending; volPending = null;
+    try{ await rpc('VOL ' + x.toFixed(2)); }catch(e){ log('Lautstärke: ' + e.message); break; }
+  }
+  volSending = false;
+}
+async function applyVol(){
+  const v = +$('volume').value/100;
+  if(dir){
+    settings.volume = v;
+    await putFile('settings.json', enc.encode(JSON.stringify(settings)));
+  } else {
+    await rpc('VOL ' + v.toFixed(2));
+    settings.volume = v;
+  }
+  volOrig = v; closeVol(false);
+  setBanner(`Lautstärke auf ${Math.round(v*100)} % gesetzt.`);
+}
+
+// Seitenname
+let title = 'Soundboard';
+try{ title = localStorage.getItem('title') || title; }catch(e){}
+function setTitle(t, save){
+  title = (t || '').replace(/\s+/g, ' ').trim().slice(0, 30) || 'Soundboard';
+  $('title').textContent = title; document.title = title;
+  if(save){ try{ localStorage.setItem('title', title); }catch(e){} labelsDirty = true; }
 }
 
 // ---------------- Audio ----------------
@@ -541,9 +612,10 @@ function updateUI(){
   const p = $('pill');
   p.className = dir ? 'on' : link ? (mode === 'upload' ? 'up' : 'on') : '';
   p.textContent = dir ? 'Laufwerk verbunden' : link ? (mode === 'upload' ? 'Upload-Modus' : 'verbunden · Spielmodus') : 'nicht verbunden';
-  $('btnConnect').hidden = online();
-  $('btnFolder').hidden = !!dir || !('showDirectoryPicker' in window);
+  $('btnConnect').hidden = online() || !!lost;
+  $('btnFolder').hidden = !!dir || !!lost || !('showDirectoryPicker' in window);
   const bm = $('btnMode'); bm.hidden = !link;
+  if(lost) return void (updateGrid(), showEditor());
   if(dir){ setBanner('Laufwerk verbunden. Gespeicherte Sounds sind sofort auf dem Board, der Feather startet danach kurz neu.'); updateGrid(); showEditor(); return; }
   bm.textContent = mode === 'upload' ? 'Fertig – zurück zum Spielmodus' : 'Upload-Modus starten';
   bm.className = mode === 'upload' ? 'pri' : '';
@@ -598,7 +670,11 @@ let queue = Promise.resolve();
 function run(label, fn){
   queue = queue.then(async () => {
     busy = true; showEditor();
-    try{ await fn(); }catch(e){ log(label + ': ' + e.message); setBanner(label + ' fehlgeschlagen: ' + e.message); }
+    try{ await fn(); }catch(e){
+      log(label + ': ' + e.name + ' ' + e.message);
+      if(dir && /NotFound|NotReadable|InvalidState|NoModification/.test(e.name)){ dir = null; lose('folder', 'Das Feather-Laufwerk ist nicht mehr erreichbar.'); }
+      else if(!lost) setBanner(label + ' fehlgeschlagen: ' + e.message);
+    }
     finally{ busy = false; progress(null); updateUI(); }
   });
   return queue;
@@ -608,12 +684,19 @@ function run(label, fn){
 $('grid').addEventListener('click', e => { const k = e.target.closest('.key'); if(!k) return; sel = +k.dataset.i; updateGrid(); showEditor(); });
 $('btnConnect').onclick = () => run('Verbinden', () => connect(true));
 $('btnRot').onclick = () => { rot = (rot + 90) % 360; try{ localStorage.setItem('rot', rot); }catch(e){} updateGrid(); };
-$('volume').oninput = e => { $('volT').textContent = e.target.value + ' %'; };
-$('volume').onchange = e => {
-  settings.volume = +e.target.value/100;
-  if(online()) run('Lautstärke', saveSettings);
-  else setBanner('Zum Speichern der Lautstärke erst das Feather-Laufwerk wählen oder verbinden.');
-};
+$('btnVol').onclick = openVol;
+$('volume').oninput = e => { $('volT').textContent = e.target.value + ' %'; if(link && !busy) pushVol(+e.target.value/100); };
+$('btnVolOk').onclick = () => run('Lautstärke', applyVol);
+$('btnVolCancel').onclick = () => closeVol(true);
+$('btnReconnect').onclick = () => run('Neu verbinden', reconnect);
+const editTitle = () => { const t = $('title'); t.contentEditable = 'true'; t.focus();
+  const r = document.createRange(); r.selectNodeContents(t); const s = getSelection(); s.removeAllRanges(); s.addRange(r); };
+$('btnTitle').onclick = editTitle;
+$('title').onclick = editTitle;
+$('title').onkeydown = e => { if(e.key === 'Enter'){ e.preventDefault(); e.target.blur(); } if(e.key === 'Escape'){ e.target.textContent = title; e.target.blur(); } };
+$('title').onblur = e => { e.target.contentEditable = 'false'; const old = title; setTitle(e.target.textContent, true);
+  if(title !== old && (dir || (link && mode === 'upload'))) run('Name speichern', saveLabels); };
+setTitle(title, false);
 $('btnFolder').onclick = () => run('Laufwerk öffnen', async () => { try{ await openFolder(); }catch(e){ if(e.name !== 'AbortError') throw e; } });
 $('btnMode').onclick = () => run('Moduswechsel', () => switchMode(mode === 'upload' ? 'normal' : 'upload'));
 $('rec').onclick = toggleRec;
