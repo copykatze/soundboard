@@ -38,11 +38,20 @@ header{display:flex;justify-content:space-between;align-items:flex-start;gap:12p
 #banner .row{margin-top:8px}
 #bar{height:6px;background:#222735;border-radius:3px;overflow:hidden;margin-top:8px}
 #bar i{display:block;height:100%;background:var(--acc);width:0}
+#banner.warn{background:#3a1416;border-color:var(--bad)}
+#banner.warn #bannerText{font-weight:600}
+#titleRow{display:flex;align-items:center;gap:6px}
+#title{cursor:text;border-radius:6px;outline:none}
+#title:focus{box-shadow:0 0 0 2px var(--acc)}
+#btnTitle{min-height:44px;min-width:44px;padding:0;border:0;background:none;color:var(--mute);display:grid;place-items:center}
 </style>
 <header>
   <div>
-    <h1>Trellis Sounds</h1>
-    <div class="mute">16 Sounds für dein NeoTrellis-Soundboard</div>
+    <div id="titleRow">
+      <h1 id="title" spellcheck="false">Soundboard</h1>
+      <button id="btnTitle" aria-label="Namen ändern" title="Namen ändern"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20h4L19 9l-4-4L4 16v4z"/><path d="M14 6l4 4"/></svg></button>
+    </div>
+    <div class="mute">16 Sounds für dein NeoTrellis</div>
   </div>
   <span id="pill">nicht verbunden</span>
 </header>
@@ -51,6 +60,7 @@ header{display:flex;justify-content:space-between;align-items:flex-start;gap:12p
   <div id="bar" hidden><i></i></div>
   <div class="row">
     <button id="btnFolder" class="pri" hidden>Feather-Laufwerk wählen</button>
+    <button id="btnReconnect" class="pri" hidden>Jetzt neu verbinden</button>
     <button id="btnConnect">Per USB-Kabel verbinden</button>
     <button id="btnMode" hidden></button>
   </div>
@@ -72,17 +82,24 @@ header{display:flex;justify-content:space-between;align-items:flex-start;gap:12p
 #usb.bottom{bottom:0;left:50%;transform:translateX(-50%)}
 #usb.left{left:0;top:50%;transform:translateY(-50%);writing-mode:vertical-rl;padding:10px 5px}
 #usb.right{right:0;top:50%;transform:translateY(-50%);writing-mode:vertical-rl;padding:10px 5px}
-#tools{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px;align-items:center;margin-top:10px}
-#vol{display:flex;flex-direction:column}
-#vol label{font-size:14px;color:var(--mute)}
+#tools{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+#volPanel{margin-top:10px;background:var(--panel);border:1px solid var(--acc);border-radius:12px;padding:12px}
+#volPanel label{font-size:14px;color:var(--mute)}
+#volPanel .row{margin-top:10px}
 </style>
 <section>
   <div id="wrap"><span id="usb" class="top">USB</span><div id="grid"></div></div>
   <div id="tools">
     <button id="btnRot" aria-label="Ansicht drehen">Drehen ↻</button>
-    <div id="vol">
-      <label for="volume">Lautstärke am Board <span id="volT">80 %</span></label>
-      <input type="range" id="volume" min="5" max="100" step="5" value="80">
+    <button id="btnVol">Lautstärke ändern · <span id="volNow">80 %</span></button>
+  </div>
+  <div id="volPanel" hidden>
+    <label for="volume">Lautstärke am Board: <b id="volT">80 %</b></label>
+    <input type="range" id="volume" min="5" max="100" step="5" value="80">
+    <div id="volHint" class="mute"></div>
+    <div class="row">
+      <button id="btnVolOk" class="pri">Übernehmen</button>
+      <button id="btnVolCancel">Abbrechen</button>
     </div>
   </div>
   <div id="free" class="mute"></div>
