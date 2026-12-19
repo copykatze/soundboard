@@ -245,7 +245,7 @@ summary{min-height:44px;display:flex;align-items:center;cursor:pointer}
   </select>
   <p>Format auf dem Board: WAV, mono, 16 Bit, 22050 Hz. Reset-Knopf am Feather beendet den Upload-Modus jederzeit.</p>
   <div id="log"></div>
-  <p>App-Version 4.6</p>
+  <p>App-Version 4.7</p>
 </details>
 
 </main>
@@ -271,7 +271,7 @@ const fname = i => (cur ? 'b/' : '') + i + '.wav';
 let colorDirty = false;
 let sel = 0, link = null, mode = null, free = 0, busy = false, labelsDirty = false;
 let dir = null; // Ordner "sounds" auf dem Feather-Laufwerk (Dateimodus)
-let rot = 180, settings = {volume:0.8, switch:'loop', invert:false};
+let rot = 180, settings = {volume:0.8, switch:'loop', swap:false};
 try{ const r = localStorage.getItem('rot'); if(r !== null) rot = +r; }catch(e){}
 // Taste, die bei gedrehter Ansicht an Zeile r, Spalte c angezeigt wird
 const keyAt = (r, c) => rot === 0 ? r*4+c : rot === 90 ? (3-c)*4+r : rot === 180 ? (3-r)*4+(3-c) : c*4+(3-r);
@@ -466,7 +466,7 @@ async function openFolder(){
 }
 
 async function refresh(){
-  const sizes = {}; let boardVol = null, boardSwitch = null, boardInv = null;
+  const sizes = {}; let boardVol = null, boardSwitch = null, boardSwap = null;
   if(dir){
     for await (const [n, h] of dir.entries()){
       if(h.kind === 'file') sizes[n] = (await h.getFile()).size;
@@ -474,16 +474,17 @@ async function refresh(){
     }
   } else {
     const head = (await rpc('LIST')).split(' ');
-    free = +head[1]; mode = head[2]; if(head[3] != null) boardVol = +head[3]/100; if(head[4]) boardSwitch = head[4]; if(head[5] != null) boardInv = head[5] === '1';
+    free = +head[1]; mode = head[2]; if(head[3] != null) boardVol = +head[3]/100; if(head[4]) boardSwitch = head[4]; if(head[5] != null) boardSwap = head[5] === '1';
     for(;;){ const l = await link.readLine(4000); if(l === 'END') break; const [n, s] = l.split(' '); sizes[n] = +s; }
   }
   banks.forEach((bk, b) => bk.forEach((s, i) => s.size = sizes[(b ? 'b/' : '') + i + '.wav'] || 0));
   if(sizes['settings.json']){
-    try{ settings = Object.assign({volume:0.8, switch:'loop', invert:false}, JSON.parse(dec.decode(await getFile('settings.json')))); }catch(e){ log('settings.json: ' + e.message); }
+    try{ settings = Object.assign({volume:0.8, switch:'loop', swap:false}, JSON.parse(dec.decode(await getFile('settings.json')))); }catch(e){ log('settings.json: ' + e.message); }
   }
   if(boardVol != null) settings.volume = boardVol;
   if(boardSwitch) settings.switch = boardSwitch;
-  if(boardInv != null) settings.invert = boardInv;
+  if(boardSwap != null) settings.swap = boardSwap;
+  delete settings.invert;
   showSwitch();
   showVolume();
   if(sizes['labels.json'] && !labelsDirty){
@@ -610,14 +611,21 @@ const SWITCH = {
   midi:  ['MIDI-Controller', 'Rechts senden die Tasten MIDI-Noten per USB an Computer oder Tablet statt Sounds abzuspielen (Taste 1 = C2, Note 36, aufwärts). Alle Tasten leuchten dann violett.', 'Sounds', 'MIDI'],
   none:  ['Keine Funktion', 'Der Schalter wird ignoriert.', '–', '–']
 };
-let swOrig = null, swPoll = null;
+let swOrig = null, swPoll = null, swapOrig = false;
+// "Seiten tauschen" wirkt sofort, ohne auf Übernehmen zu warten
+async function applySwap(on){
+  settings.swap = on;
+  if(dir){ await putFile('settings.json', enc.encode(JSON.stringify(settings)));
+    $('swLive').textContent = 'Gespeichert. Der Feather lädt kurz neu und zeigt dann die neue Zuordnung.'; }
+  else if(link){ await rpc('SWAP ' + (on ? 1 : 0)); await pollState(true); }
+}
 function swMap(){
   const r = document.querySelector('#swOpts input:checked'); const m = r ? r.value : settings.switch;
   const [, , L, R] = SWITCH[m];
   $('swMap').innerHTML = `<span>Schalter <b>links</b>: ${L}</span><span>Schalter <b>rechts</b>: ${R}</span>`;
 }
-async function pollState(){
-  if($('swPanel').hidden || !link || busy){ return; }
+async function pollState(force){
+  if($('swPanel').hidden || !link || (busy && !force)){ return; }
   try{ const r = (await rpc('STATE', 1500)).split(' ');
     $('swLive').textContent = `Dein Schalter steht gerade ${r[1]}.`; }catch(e){}
 }
@@ -640,7 +648,7 @@ function openSw(){
   $('btnSwOk').textContent = dir ? 'Übernehmen und neu starten' : 'Übernehmen';
   $('swHint').textContent = !online() ? 'Erst mit dem Board verbinden.'
     : dir ? 'Beim Übernehmen lädt der Feather seinen Code kurz neu (etwa 2 Sekunden).' : 'Wirkt sofort, ohne Neustart.';
-  $('swInv').checked = !!settings.invert;
+  $('swInv').checked = !!settings.swap; swapOrig = !!settings.swap;
   $('swLive').textContent = link ? '' : 'Tipp: Beim Umlegen läuft am Board ein Lichtstreifen in die Richtung, in die du den Schalter bewegt hast.';
   swMap();
   $('swPanel').hidden = false; $('btnSw').hidden = true;
@@ -648,11 +656,15 @@ function openSw(){
   clearInterval(swPoll); if(link){ pollState(); swPoll = setInterval(pollState, 1000); }
 }
 function closeSw(){ $('swPanel').hidden = true; $('btnSw').hidden = false; clearInterval(swPoll); }
+function cancelSw(){
+  if(!!settings.swap !== swapOrig && online()) run('Seiten tauschen', () => applySwap(swapOrig));
+  closeSw();
+}
 async function applySw(){
   const r = document.querySelector('#swOpts input:checked'); if(!r) return;
-  const m = r.value, inv = $('swInv').checked;
-  if(dir){ settings.switch = m; settings.invert = inv; await putFile('settings.json', enc.encode(JSON.stringify(settings))); }
-  else { await rpc('SWITCH ' + m); await rpc('INVERT ' + (inv ? 1 : 0)); settings.switch = m; settings.invert = inv; }
+  const m = r.value;
+  if(dir){ settings.switch = m; await putFile('settings.json', enc.encode(JSON.stringify(settings))); }
+  else { await rpc('SWITCH ' + m); settings.switch = m; }
   closeSw(); showSwitch();
   setBanner('Schalter: ' + SWITCH[m][0] + ' ist eingestellt.');
 }
@@ -920,7 +932,9 @@ $('files').onchange = e => { const l = [...e.target.files]; if(l.length) prepBat
 $('bStart').onchange = showBatch; $('bEmpty').onchange = showBatch;
 $('btnBatchCancel').onclick = closeBatch;
 $('btnBatchGo').onclick = () => run('Mehrere senden', sendBatch);
-$('btnSwCancel').onclick = closeSw;
+$('btnSwCancel').onclick = cancelSw;
+$('swInv').onchange = e => { const on = e.target.checked;
+  if(online()) run('Seiten tauschen', () => applySwap(on)); else settings.swap = on; };
 $('swOpts').onchange = swMap;
 $('btnSwOk').onclick = () => run('Schalter', applySw);
 $('bankTabs').onclick = e => { const b = e.target.closest('button'); if(b) setBank(+b.dataset.b); };
