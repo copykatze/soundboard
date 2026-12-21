@@ -122,7 +122,7 @@ header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:fle
   <div id="tools">
     <button id="btnRot" aria-label="Ansicht drehen">Drehen ↻</button>
     <button id="btnVol">Lautstärke ändern · <span id="volNow">80 %</span></button>
-    <button id="btnSw">Schalter: <span id="swNow">Loop</span></button>
+    <button id="btnSw">Schalter: <span id="swNow">Beat</span></button>
     <button id="btnMulti">Mehrere Dateien hochladen</button>
     <input type="file" id="files" multiple accept="audio/*,.wav,.mp3,.m4a,.ogg,.flac,.aac,.opus,.webm" hidden>
   </div>
@@ -148,9 +148,13 @@ header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:fle
     <b>Funktion des Schalters</b>
     <div id="swOpts"></div>
     <div id="swMap"></div>
+    <div id="bpmBox" hidden>
+      <label class="f" for="bpm">Tempo: <b id="bpmT">100</b> BPM</label>
+      <input type="range" id="bpm" min="60" max="180" step="2" value="100">
+    </div>
     <label class="chk"><input type="checkbox" id="swInv"> Seiten tauschen (falls links und rechts am Board verkehrt sind)</label>
     <div id="swLive" class="mute"></div>
-    <p class="mute">Ohne Handy: Schalter beim Einschalten nach rechts stellen, dann startet der Modeselector mit Ansage. Tasten 1–5 wählen Loop, Zwei Bänke, Leise, MIDI, Keine Funktion. Schalter nach links, und es geht mit der gewählten Funktion weiter.</p>
+    <p class="mute">Ohne Handy: Schalter beim Einschalten nach rechts stellen, dann startet der Modeselector mit Ansage. Tasten 1–6 wählen Beat, Loop, Zwei Bänke, Leise, MIDI, Keine Funktion. Schalter nach links, und es geht mit der gewählten Funktion weiter.</p>
     <div id="swHint" class="mute"></div>
     <div class="row">
       <button id="btnSwOk" class="pri">Übernehmen</button>
@@ -282,7 +286,7 @@ summary{min-height:44px;display:flex;align-items:center;cursor:pointer}
   </select>
   <p>Format auf dem Board: WAV, mono, 16 Bit, 22050 Hz. Reset-Knopf am Feather beendet den Upload-Modus jederzeit.</p>
   <div id="log"></div>
-  <p>App-Version 5.0</p>
+  <p>App-Version 5.2</p>
 </details>
 
 </main>
@@ -309,7 +313,7 @@ let colorDirty = false;
 let sel = 0, link = null, mode = null, free = 0, busy = false, labelsDirty = false;
 let dir = null; // Ordner "sounds" auf dem Feather-Laufwerk (Dateimodus)
 let driveRoot = null; // oberster Ordner des Laufwerks, falls gewählt (für Komplettsicherung)
-let rot = 180, settings = {volume:0.8, switch:'loop', swap:false};
+let rot = 180, settings = {volume:0.8, switch:'beat', swap:false, bpm:100};
 try{ const r = localStorage.getItem('rot'); if(r !== null) rot = +r; }catch(e){}
 // Taste, die bei gedrehter Ansicht an Zeile r, Spalte c angezeigt wird
 const keyAt = (r, c) => rot === 0 ? r*4+c : rot === 90 ? (3-c)*4+r : rot === 180 ? (3-r)*4+(3-c) : c*4+(3-r);
@@ -506,7 +510,7 @@ async function openFolder(){
 }
 
 async function refresh(){
-  const sizes = {}; let boardVol = null, boardSwitch = null, boardSwap = null;
+  const sizes = {}; let boardVol = null, boardSwitch = null, boardSwap = null, boardBpm = null;
   if(dir){
     for await (const [n, h] of dir.entries()){
       if(h.kind === 'file') sizes[n] = (await h.getFile()).size;
@@ -514,16 +518,17 @@ async function refresh(){
     }
   } else {
     const head = (await rpc('LIST')).split(' ');
-    free = +head[1]; mode = head[2]; if(head[3] != null) boardVol = +head[3]/100; if(head[4]) boardSwitch = head[4]; if(head[5] != null) boardSwap = head[5] === '1';
+    free = +head[1]; mode = head[2]; if(head[3] != null) boardVol = +head[3]/100; if(head[4]) boardSwitch = head[4]; if(head[5] != null) boardSwap = head[5] === '1'; if(head[7]) boardBpm = +head[7];
     for(;;){ const l = await link.readLine(4000); if(l === 'END') break; const [n, s] = l.split(' '); sizes[n] = +s; }
   }
   banks.forEach((bk, b) => bk.forEach((s, i) => s.size = sizes[(b ? 'b/' : '') + i + '.wav'] || 0));
   if(sizes['settings.json']){
-    try{ settings = Object.assign({volume:0.8, switch:'loop', swap:false}, JSON.parse(dec.decode(await getFile('settings.json')))); }catch(e){ log('settings.json: ' + e.message); }
+    try{ settings = Object.assign({volume:0.8, switch:'beat', swap:false, bpm:100}, JSON.parse(dec.decode(await getFile('settings.json')))); }catch(e){ log('settings.json: ' + e.message); }
   }
   if(boardVol != null) settings.volume = boardVol;
   if(boardSwitch) settings.switch = boardSwitch;
   if(boardSwap != null) settings.swap = boardSwap;
+  if(boardBpm) settings.bpm = boardBpm;
   delete settings.invert;
   showSwitch();
   showVolume();
@@ -648,6 +653,7 @@ async function applyVol(){
 
 // Schalterfunktion
 const SWITCH = {
+  beat:  ['Beat', 'Rechts läuft ein Takt mit 16 Schritten in Schleife. Taste antippen: Sound spielt und wird in den Takt aufgenommen. 1 Sekunde halten: diesen Sound aus dem Beat löschen, 3 Sekunden halten: ganzen Beat löschen. Links stoppt der Beat, das Muster bleibt gespeichert.', 'Sounds', 'Beat läuft'],
   loop:  ['Loop', 'Rechts startet eine Taste ihren Sound in Endlosschleife, nochmal drücken stoppt. Die Tasten leuchten dann gedimmt.', 'normal', 'Loop'],
   bank:  ['Zwei Sound-Bänke', 'Rechts spielen die Tasten eine zweite Bank mit 16 weiteren Sounds und eigenen Farben. Beide Bänke bearbeitest du über die Reiter über dem Raster.', 'Bank A', 'Bank B'],
   quiet: ['Leise-Modus', 'Rechts spielt alles mit 30 % der eingestellten Lautstärke, die Tasten leuchten gedimmt.', 'normal laut', 'leise'],
@@ -666,6 +672,7 @@ function swMap(){
   const r = document.querySelector('#swOpts input:checked'); const m = r ? r.value : settings.switch;
   const [, , L, R] = SWITCH[m];
   $('swMap').innerHTML = `<span>Schalter <b>links</b>: ${L}</span><span>Schalter <b>rechts</b>: ${R}</span>`;
+  $('bpmBox').hidden = m !== 'beat';
 }
 async function pollState(force){
   if($('swPanel').hidden || !link || (busy && !force)){ return; }
@@ -673,7 +680,7 @@ async function pollState(force){
     $('swLive').textContent = `Dein Schalter steht gerade ${r[1]}.`; }catch(e){}
 }
 function showSwitch(){
-  const m = SWITCH[settings.switch] ? settings.switch : 'loop';
+  const m = SWITCH[settings.switch] ? settings.switch : 'beat';
   $('swNow').textContent = SWITCH[m][0];
   $('bankTabs').hidden = m !== 'bank';
   if(m !== 'bank' && cur) setBank(0);
@@ -686,12 +693,13 @@ function setBank(b){
 function openSw(){
   swOrig = settings.switch;
   $('swOpts').innerHTML = Object.entries(SWITCH).map(([k, [t, d]]) =>
-    `<label class="opt"><input type="radio" name="sw" value="${k}"${k === settings.switch ? ' checked' : ''}><div>${t}${k === 'loop' ? ' (Standard)' : ''}<span>${d}</span></div></label>`).join('');
+    `<label class="opt"><input type="radio" name="sw" value="${k}"${k === settings.switch ? ' checked' : ''}><div>${t}${k === 'beat' ? ' (Standard)' : ''}<span>${d}</span></div></label>`).join('');
   $('btnSwOk').disabled = !online();
   $('btnSwOk').textContent = dir ? 'Übernehmen und neu starten' : 'Übernehmen';
   $('swHint').textContent = !online() ? 'Erst mit dem Board verbinden.'
     : dir ? 'Beim Übernehmen lädt der Feather seinen Code kurz neu (etwa 2 Sekunden).' : 'Wirkt sofort, ohne Neustart.';
   $('swInv').checked = !!settings.swap; swapOrig = !!settings.swap;
+  $('bpm').value = settings.bpm || 100; $('bpmT').textContent = $('bpm').value;
   $('swLive').textContent = link ? '' : 'Tipp: Beim Umlegen läuft am Board ein Lichtstreifen in die Richtung, in die du den Schalter bewegt hast.';
   swMap();
   $('swPanel').hidden = false; $('btnSw').hidden = true;
@@ -705,9 +713,9 @@ function cancelSw(){
 }
 async function applySw(){
   const r = document.querySelector('#swOpts input:checked'); if(!r) return;
-  const m = r.value;
-  if(dir){ settings.switch = m; await putFile('settings.json', enc.encode(JSON.stringify(settings))); }
-  else { await rpc('SWITCH ' + m); settings.switch = m; }
+  const m = r.value, bpm = +$('bpm').value;
+  if(dir){ settings.switch = m; settings.bpm = bpm; await putFile('settings.json', enc.encode(JSON.stringify(settings))); }
+  else { await rpc('BPM ' + bpm); await rpc('SWITCH ' + m); settings.switch = m; settings.bpm = bpm; }
   closeSw(); showSwitch();
   setBanner('Schalter: ' + SWITCH[m][0] + ' ist eingestellt.');
 }
@@ -1138,6 +1146,7 @@ $('btnSwCancel').onclick = cancelSw;
 $('swInv').onchange = e => { const on = e.target.checked;
   if(online()) run('Seiten tauschen', () => applySwap(on)); else settings.swap = on; };
 $('swOpts').onchange = swMap;
+$('bpm').oninput = e => { $('bpmT').textContent = e.target.value; };
 $('btnSwOk').onclick = () => run('Schalter', applySw);
 $('bankTabs').onclick = e => { const b = e.target.closest('button'); if(b) setBank(+b.dataset.b); };
 function pickColor(hex){
