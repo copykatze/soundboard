@@ -72,11 +72,15 @@ header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:fle
 .key{aspect-ratio:1;border-radius:12px;border:2px solid #262b38;background:#12151d;padding:6px;text-align:left;display:flex;flex-direction:column;justify-content:space-between;min-height:0;font-weight:600;position:relative;overflow:hidden}
 .key b{font-size:12px;opacity:.7}
 .key span{font-size:13px;line-height:1.15;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
-.key small{font-size:11px;opacity:.75}
+.key small{font-size:11px;line-height:1.2;opacity:.75;white-space:nowrap;overflow:hidden}
+.key.full span{-webkit-line-clamp:1;flex:0 1 auto;min-height:0;white-space:nowrap;text-overflow:ellipsis;display:block}
 .key.full{border-color:transparent;color:#0b0b0b}
 .key.sel{outline:3px solid #fff;outline-offset:2px}
 .key .dot{position:absolute;top:6px;right:6px;width:9px;height:9px;border-radius:50%;background:var(--acc);box-shadow:0 0 0 2px #05060a}
-#free{margin-top:6px}
+#free{margin-top:10px}
+.pbar.store{display:flex;height:10px}
+.pbar.store i{transition:none}
+#freeB{background:#7ad7ff!important}
 #wrap{position:relative;padding:14px}
 #usb{position:absolute;z-index:1;background:#c9ced9;color:#0d0f14;font:800 11px/1 "Schibsted Grotesk",sans-serif;padding:5px 10px;border-radius:5px;letter-spacing:.05em}
 #usb.top{top:0;left:50%;transform:translateX(-50%)}
@@ -161,7 +165,10 @@ header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:fle
       <button id="btnVolCancel">Abbrechen</button>
     </div>
   </div>
-  <div id="free" class="mute"></div>
+  <div id="free" hidden>
+    <div id="freeText" class="mute"></div>
+    <div class="pbar store"><i id="freeA"></i><i id="freeB"></i></div>
+  </div>
 </section>
 
 <style>
@@ -235,6 +242,35 @@ details{margin-top:16px;color:var(--mute);font-size:14px}
 summary{min-height:44px;display:flex;align-items:center;cursor:pointer}
 #log{white-space:pre-wrap;font:12px/1.4 ui-monospace,monospace;background:#0b0d12;border-radius:8px;padding:8px;max-height:220px;overflow:auto}
 </style>
+<style>
+#backup{margin-top:16px;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px}
+#backup h2{font-size:20px;margin:0 0 6px}
+#rPanel{margin-top:12px;border-top:1px solid var(--line);padding-top:10px}
+#rPanel ul{margin:6px 0;padding-left:20px;font-size:15px}
+#kProg{margin-top:10px;font-size:14px}
+</style>
+<section id="backup">
+  <h2>Sicherung</h2>
+  <p class="mute">Speichert alle Sounds, Namen, Farben, Einstellungen, den Code und die Bibliotheken des Feathers als ZIP-Datei, und spielt eine solche Sicherung wieder ein.</p>
+  <div class="row">
+    <button id="btnBackup">Sicherung herunterladen</button>
+    <button id="btnRestore">Sicherung einspielen</button>
+    <input type="file" id="zipFile" accept=".zip,application/zip" hidden>
+  </div>
+  <div id="kProg" hidden><div id="kStatus"></div><div class="pbar"><i id="kFill"></i></div></div>
+  <div id="rPanel" hidden>
+    <b id="rTitle">Sicherung</b>
+    <ul id="rSummary"></ul>
+    <label class="chk"><input type="checkbox" id="rCode" checked> Auch Code und Bibliotheken einspielen (code.py, boot.py, lib)</label>
+    <label class="chk"><input type="checkbox" id="rClean" checked> Sounds löschen, die nicht in der Sicherung sind (exakter Stand)</label>
+    <div id="rNote" class="mute"></div>
+    <div class="row">
+      <button id="btnRestoreGo" class="pri">Jetzt einspielen</button>
+      <button id="btnRestoreCancel">Abbrechen</button>
+    </div>
+  </div>
+</section>
+
 <details>
   <summary>Verbindung &amp; Protokoll</summary>
   <label class="f" for="transport">Verbindungsart</label>
@@ -245,7 +281,7 @@ summary{min-height:44px;display:flex;align-items:center;cursor:pointer}
   </select>
   <p>Format auf dem Board: WAV, mono, 16 Bit, 22050 Hz. Reset-Knopf am Feather beendet den Upload-Modus jederzeit.</p>
   <div id="log"></div>
-  <p>App-Version 4.7</p>
+  <p>App-Version 4.9</p>
 </details>
 
 </main>
@@ -271,6 +307,7 @@ const fname = i => (cur ? 'b/' : '') + i + '.wav';
 let colorDirty = false;
 let sel = 0, link = null, mode = null, free = 0, busy = false, labelsDirty = false;
 let dir = null; // Ordner "sounds" auf dem Feather-Laufwerk (Dateimodus)
+let driveRoot = null; // oberster Ordner des Laufwerks, falls gewählt (für Komplettsicherung)
 let rot = 180, settings = {volume:0.8, switch:'loop', swap:false};
 try{ const r = localStorage.getItem('rot'); if(r !== null) rot = +r; }catch(e){}
 // Taste, die bei gedrehter Ansicht an Zeile r, Spalte c angezeigt wird
@@ -291,7 +328,8 @@ const ac = () => actx || (actx = new AudioContext());
 function log(m){ const el=$('log'); el.textContent += m + '\n'; el.scrollTop = el.scrollHeight; }
 function setBanner(t){ $('bannerText').textContent = t; }
 function progress(p){ const b=$('bar'); if(p==null){b.hidden=true;return;} b.hidden=false; b.firstElementChild.style.width=(p*100).toFixed(1)+'%'; }
-const fmtKB = n => n >= 1048576 ? (n/1048576).toFixed(2)+' MB' : Math.round(n/1024)+' KB';
+const fmtKB = n => n >= 1048576 ? (n/1048576).toFixed(2).replace('.', ',')+' MB'
+  : n >= 10240 ? Math.round(n/1024)+' KB' : n >= 1024 ? (n/1024).toFixed(1).replace('.', ',')+' KB' : n+' B';
 const durOf = bytes => Math.max(0,(bytes-44)/2/SR);
 
 // ---------------- Verbindung ----------------
@@ -458,6 +496,7 @@ function errText(e){
 
 async function openFolder(){
   let root = await showDirectoryPicker({id:'feather', mode:'readwrite'});
+  driveRoot = root.name !== 'sounds' ? root : null;
   if(root.name !== 'sounds') root = await root.getDirectoryHandle('sounds', {create:true});
   if(link){ await link.close(); link = null; mode = null; }
   dir = root; free = Infinity; found(); log('Ordner verbunden');
@@ -512,7 +551,10 @@ async function putFile(name, bytes, onp){
     const w = await (await d.getFileHandle(n, {create:true})).createWritable();
     await w.write(bytes); await w.close(); onp && onp(1); return;
   }
-  const r = await rpc('PUT ' + name + ' ' + bytes.length, 6000);
+  await sendBytes('PUT ' + name + ' ' + bytes.length, bytes, onp);
+}
+async function sendBytes(header, bytes, onp){
+  const r = await rpc(header, 6000);
   if(r !== 'READY') throw new Error('Unerwartete Antwort: ' + r);
   const step = 4096;
   for(let o = 0; o < bytes.length; o += step){ await link.write(bytes.subarray(o, o + step)); onp && onp(Math.min(1,(o+step)/bytes.length)); }
@@ -708,7 +750,7 @@ function showBatch(){
     if(it.err) return `<li class="bad2">${n}: ${it.err}</li>`;
     if(it.idx == null) return `<li class="bad2">${n}: keine freie Taste mehr</li>`;
     const c = colorOf(it.idx), over = slots[it.idx].size ? ' · ersetzt vorhandenen Sound' : '';
-    return `<li>${n} → <span class="sw2" style="background:${rgb(c)}"></span><b>Taste ${num(it.idx)}</b> · ${(it.dr.end - it.dr.start).toFixed(1)} s${over}</li>`;
+    return `<li>${n} → <span class="sw2" style="background:${rgb(c)}"></span><b>Taste ${num(it.idx)}</b> · ${(it.dr.end - it.dr.start).toFixed(1)} s · ${fmtKB(it.dr.wav.length)}${over}</li>`;
   }).join('');
   const go = batch.filter(it => it.idx != null);
   const add = go.reduce((a, it) => a + it.dr.wav.length - slots[it.idx].size, 0);
@@ -739,6 +781,152 @@ async function sendBatchInner(go){
   bp(`Fertig: ${go.length} Sounds gespeichert.`, 1);
   closeBatch(); await refresh();
   setTimeout(() => { $('bProg').hidden = true; }, 6000);
+}
+
+// ---------------- Sicherung ----------------
+const JUNK = /^(\._.*|\.fseventsd|\.Trashes|\.metadata_never_index|System Volume Information|LOST\.DIR|boot_out\.txt|_tmp|\.Spotlight-V100|\.DS_Store)$/;
+let zipLib = null, restoreZip = null;
+function loadZip(){
+  if(window.JSZip) return Promise.resolve(window.JSZip);
+  return zipLib || (zipLib = new Promise((res, rej) => {
+    const s = document.createElement('script');
+    s.src = 'https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js';
+    s.onload = () => res(window.JSZip);
+    s.onerror = () => { zipLib = null; rej(new Error('ZIP-Funktion konnte nicht geladen werden (Internetverbindung nötig).')); };
+    document.head.appendChild(s);
+  }));
+}
+const kp = (t, p) => { $('kProg').hidden = false; $('kStatus').textContent = t; $('kFill').style.width = (p*100).toFixed(1) + '%'; };
+const partialDrive = () => !!dir && !driveRoot;
+
+// Dateizugriff auf das ganze Laufwerk; Pfade relativ, z. B. "code.py", "sounds/0.wav"
+async function fsList(){
+  const out = [];
+  if(dir){
+    const walk = async (d, pre) => {
+      for await (const [n, h] of d.entries()){
+        if(JUNK.test(n)) continue;
+        if(h.kind === 'directory') await walk(h, pre + n + '/');
+        else out.push({path: pre + n, size: (await h.getFile()).size});
+      }
+    };
+    await walk(driveRoot || dir, driveRoot ? '' : 'sounds/');
+  } else {
+    await rpc('FLIST', 6000);
+    for(;;){
+      const l = await link.readLine(6000); if(l === 'END') break;
+      const m = l.match(/^F (\d+) \/(.+)$/); if(m) out.push({path: m[2], size: +m[1]});
+    }
+  }
+  return out;
+}
+async function fsParent(path, create){
+  let parts = path.split('/'), d = driveRoot || dir;
+  if(!driveRoot){ if(parts[0] !== 'sounds') throw new Error('Nur der Ordner sounds ist freigegeben'); parts = parts.slice(1); }
+  for(const p of parts.slice(0, -1)) d = await d.getDirectoryHandle(p, {create});
+  return [d, parts[parts.length - 1]];
+}
+async function fsRead(path){
+  if(dir){ const [d, n] = await fsParent(path, false); return new Uint8Array(await (await (await d.getFileHandle(n)).getFile()).arrayBuffer()); }
+  const r = await rpc('FGET /' + path);
+  return link.readBytes(+r.split(' ')[1], 4000);
+}
+async function fsWrite(path, bytes){
+  if(dir){ const [d, n] = await fsParent(path, true); const w = await (await d.getFileHandle(n, {create:true})).createWritable(); await w.write(bytes); await w.close(); return; }
+  await sendBytes('FPUT ' + bytes.length + ' /' + path, bytes);
+}
+async function fsDelete(path){
+  if(dir){ const [d, n] = await fsParent(path, false); await d.removeEntry(n).catch(() => {}); return; }
+  await rpc('FDEL /' + path);
+}
+
+function stamp(){
+  const d = new Date(), p = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth()+1)}-${p(d.getDate())}_${p(d.getHours())}-${p(d.getMinutes())}`;
+}
+
+async function makeBackup(){
+  if(!online()) throw new Error('Erst mit dem Board verbinden');
+  kp('Lade ZIP-Funktion …', 0);
+  const JSZip = await loadZip();
+  kp('Lese Dateiliste …', 0);
+  const list = await fsList(), zip = new JSZip();
+  const total = list.reduce((a, f) => a + f.size, 0) || 1;
+  let done = 0;
+  for(const f of list){
+    kp(`Lese ${f.path} …`, done/total*0.8);
+    zip.file(f.path, await fsRead(f.path));
+    done += f.size;
+  }
+  // aktuelle Einstellungen festhalten (auch die, die das Board nur intern gespeichert hat)
+  const s = Object.assign({}, settings); delete s.invert;
+  zip.file('sounds/settings.json', JSON.stringify(s));
+  zip.file('soundboard-backup.json', JSON.stringify({title, created:new Date().toISOString(), files:list.length, partial:partialDrive()}, null, 2));
+  const blob = await zip.generateAsync({type:'blob', compression:'DEFLATE'}, m => kp('Packe ZIP …', 0.8 + m.percent/500));
+  const name = `soundboard_${stamp()}.zip`;
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+  kp(`Fertig: ${name} (${list.length} Dateien, ${fmtKB(blob.size)})` + (partialDrive() ? '. Nur Sounds gesichert, weil nur der Ordner „sounds“ freigegeben ist.' : ''), 1);
+}
+
+async function openRestore(file){
+  kp('Lese Sicherung …', 0);
+  const JSZip = await loadZip();
+  const zip = await JSZip.loadAsync(file);
+  const files = Object.values(zip.files).filter(f => !f.dir && f.name !== 'soundboard-backup.json' && !f.name.split('/').some(p => JUNK.test(p)));
+  let meta = {};
+  try{ meta = JSON.parse(await zip.file('soundboard-backup.json').async('string')); }catch(e){}
+  const sounds = files.filter(f => /^sounds\/(b\/)?\d+\.wav$/.test(f.name)).length;
+  const code = files.filter(f => !f.name.startsWith('sounds/'));
+  if(!files.length) throw new Error('In der Datei ist keine Soundboard-Sicherung.');
+  restoreZip = {files, meta};
+  $('rTitle').textContent = 'Sicherung ' + file.name;
+  $('rSummary').innerHTML = [
+    meta.created ? 'erstellt am ' + new Date(meta.created).toLocaleString('de-DE') : '',
+    meta.title ? 'Name: ' + esc(meta.title) : '',
+    `${sounds} Sounds`,
+    files.some(f => f.name === 'sounds/labels.json') ? 'Namen und Farben' : '',
+    files.some(f => f.name === 'sounds/settings.json') ? 'Einstellungen (Lautstärke, Schalter)' : '',
+    code.length ? `Code und Bibliotheken: ${code.length} Dateien` : 'kein Code enthalten'
+  ].filter(Boolean).map(t => `<li>${t}</li>`).join('');
+  $('rCode').disabled = !code.length || partialDrive();
+  $('rCode').checked = !!code.length && !partialDrive();
+  $('rNote').textContent = !online() ? 'Erst mit dem Board verbinden.'
+    : partialDrive() ? 'Es ist nur der Ordner „sounds“ freigegeben, daher werden nur Sounds und Einstellungen eingespielt. Für Code bitte beim Verbinden den obersten Ordner des Feathers wählen.'
+    : 'Vorhandene Dateien mit gleichem Namen werden überschrieben. Der Feather startet danach neu.';
+  $('btnRestoreGo').disabled = !online();
+  $('rPanel').hidden = false; $('kProg').hidden = true;
+  $('rPanel').scrollIntoView({behavior:'smooth', block:'center'});
+}
+
+async function doRestore(){
+  const {files} = restoreZip, withCode = $('rCode').checked && !$('rCode').disabled;
+  await ensureUpload();
+  // Reihenfolge: aufräumen, Sounds, Namen/Einstellungen, zuletzt Code
+  const todo = files.filter(f => f.name.startsWith('sounds/') || withCode);
+  const rank = f => f.name === 'sounds/settings.json' ? 2 : f.name === 'sounds/labels.json' ? 1 : f.name.startsWith('sounds/') ? 0 : 3;
+  todo.sort((a, b) => rank(a) - rank(b));
+  if($('rClean').checked){
+    const keep = new Set(todo.map(f => f.name));
+    const old = (await fsList()).filter(f => /^sounds\/(b\/)?\d+\.wav$/.test(f.path) && !keep.has(f.path));
+    for(const f of old){ kp(`Lösche ${f.path} …`, 0); await fsDelete(f.path); }
+  }
+  for(const [k, f] of todo.entries()){
+    kp(`Schreibe ${k+1} von ${todo.length}: ${f.name}`, k / todo.length);
+    let bytes = await f.async('uint8array');
+    if(f.name === 'sounds/settings.json'){
+      // Zeitstempel sorgt dafür, dass das Board die Einstellungen sicher neu übernimmt
+      try{ const s = JSON.parse(dec.decode(bytes)); s.restored = new Date().toISOString(); bytes = enc.encode(JSON.stringify(s)); }catch(e){}
+    }
+    await fsWrite(f.name, bytes);
+  }
+  kp(`Fertig: ${todo.length} Dateien eingespielt.` + (link ? ' Board startet neu …' : ''), 1);
+  restoreZip = null; $('rPanel').hidden = true;
+  banks.forEach(bk => bk.forEach(s => { s.draft = null; }));
+  labelsDirty = false;
+  if(link) await switchMode('normal');
+  else { await sleep(2500); await refresh(); }
+  if(restoreZip === null && $('kStatus').textContent.endsWith('…')) kp(`Fertig: ${todo.length} Dateien eingespielt.`, 1);
 }
 
 // Seitenname
@@ -835,11 +1023,19 @@ function updateGrid(){
     const style = full ? `background:${rgb(c)};box-shadow:0 0 18px rgba(${c},.45)` : `border-color:rgba(${c},.35)`;
     const name = s.label ? esc(s.label) : (full ? '' : 'leer');
     return `<button class="key${full?' full':''}${i===sel?' sel':''}" data-i="${i}" style="${style}" aria-label="Taste ${num(i)}">
-      <b>${num(i)}</b><span>${name}</span><small>${full ? durOf(s.size).toFixed(1)+' s' : ''}</small>${s.draft?'<i class="dot" title="Ungespeicherter Entwurf"></i>':''}</button>`;
+      <b>${num(i)}</b><span>${name}</span><small>${full ? durOf(s.size).toFixed(1).replace('.', ',')+' s<br>'+fmtKB(s.size) : ''}</small>${s.draft?'<i class="dot" title="Ungespeicherter Entwurf"></i>':''}</button>`;
   }).join('');
-  const used = banks.flat().reduce((a, s) => a + s.size, 0);
-  $('free').textContent = dir ? `Sounds belegen ${fmtKB(used)} (insgesamt passen etwa 1,5 MB auf den Feather)`
-    : link ? `Belegt: ${fmtKB(used)} · Frei auf dem Board: ${fmtKB(free)}` : '';
+  const sumOf = bk => bk.reduce((a, s) => a + s.size, 0);
+  const ua = sumOf(banks[0]), ub = sumOf(banks[1]), used = ua + ub;
+  const cap = dir ? 1.5*1048576 : used + free;
+  $('free').hidden = !online();
+  if(online()){
+    const parts = ub ? `Bank A ${fmtKB(ua)} · Bank B ${fmtKB(ub)}` : `Sounds ${fmtKB(used)}`;
+    $('freeText').textContent = dir ? `Speicher: ${parts}, etwa ${fmtKB(Math.max(0, cap - used))} frei (geschätzt)`
+      : `Speicher: ${parts} · ${fmtKB(free)} frei`;
+    $('freeA').style.width = Math.min(100, ua/cap*100) + '%';
+    $('freeB').style.width = Math.min(100, ub/cap*100) + '%';
+  }
 }
 function esc(t){ return t.replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]); }
 
@@ -927,6 +1123,11 @@ $('btnConnect').onclick = () => run('Verbinden', () => connect(true));
 $('btnRot').onclick = () => { rot = (rot + 90) % 360; try{ localStorage.setItem('rot', rot); }catch(e){} updateGrid(); };
 $('btnVol').onclick = openVol;
 $('btnSw').onclick = openSw;
+$('btnBackup').onclick = () => run('Sicherung', makeBackup);
+$('btnRestore').onclick = () => $('zipFile').click();
+$('zipFile').onchange = e => { const f = e.target.files[0]; e.target.value = ''; if(f) run('Sicherung lesen', () => openRestore(f)); };
+$('btnRestoreCancel').onclick = () => { restoreZip = null; $('rPanel').hidden = true; };
+$('btnRestoreGo').onclick = () => run('Einspielen', doRestore);
 $('btnMulti').onclick = () => $('files').click();
 $('files').onchange = e => { const l = [...e.target.files]; if(l.length) prepBatch(l).catch(err => showErr(err.message)); e.target.value = ''; };
 $('bStart').onchange = showBatch; $('bEmpty').onchange = showBatch;
