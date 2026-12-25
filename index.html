@@ -5,6 +5,9 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Soundboard</title>
 <meta name="theme-color" content="#0d0f14">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" type="image/png" href="favicon.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Schibsted+Grotesk:wght@400;600;800&display=swap" rel="stylesheet">
 <style>
@@ -62,6 +65,7 @@ header{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:fle
   <div class="row">
     <button id="btnFolder" class="pri" hidden>Feather-Laufwerk wählen</button>
     <button id="btnReconnect" class="pri" hidden>Jetzt neu verbinden</button>
+    <button id="btnInstall" hidden>Als App installieren</button>
     <button id="btnConnect">Per USB-Kabel verbinden</button>
     <button id="btnMode" hidden></button>
   </div>
@@ -301,7 +305,7 @@ summary{min-height:44px;display:flex;align-items:center;cursor:pointer}
   </select>
   <p>Format auf dem Board: WAV, mono, 16 Bit, 22050 Hz. Reset-Knopf am Feather beendet den Upload-Modus jederzeit.</p>
   <div id="log"></div>
-  <p>App-Version 5.3</p>
+  <p>App-Version 5.4</p>
 </details>
 
 </main>
@@ -1268,6 +1272,13 @@ $('btnDel').onclick = () => run('Löschen', async () => {
   await ensureUpload(); await deleteFile(fname(sel)); await refresh();
 });
 addEventListener('resize', () => draw());
+// Installierbare App (PWA): Service Worker und Installieren-Knopf
+let installEvt = null;
+if('serviceWorker' in navigator && isSecureContext && location.protocol !== 'file:')
+  navigator.serviceWorker.register('sw.js').catch(e => log('Offline-Modus nicht verfügbar: ' + e.message));
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; $('btnInstall').hidden = false; });
+addEventListener('appinstalled', () => { installEvt = null; $('btnInstall').hidden = true; setBanner('Die App ist installiert und liegt jetzt bei deinen Apps.'); });
+$('btnInstall').onclick = async () => { if(!installEvt) return; installEvt.prompt(); await installEvt.userChoice; installEvt = null; $('btnInstall').hidden = true; };
 if(navigator.usb) navigator.usb.addEventListener('disconnect', e => { if(link && link.dev === e.device) link.ended(); });
 
 updateUI();
